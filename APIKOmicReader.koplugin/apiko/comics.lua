@@ -5,6 +5,7 @@
 local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local util = require("util")
 
 local KoCollections = require("apiko.kocollections")
 local Paths = require("apiko.paths")
@@ -137,6 +138,16 @@ function Comics.progress(path)
         progress_cache[path] = { mtime = mtime, result = result }
     end
     return result
+end
+
+-- How much space these comics take, as "380.4 MB". KOReader's own formatter,
+-- so the units are translated like the rest of the interface.
+function Comics.sizeText(comics)
+    local bytes = 0
+    for __, c in ipairs(comics) do
+        bytes = bytes + (lfs.attributes(c.path, "size") or 0)
+    end
+    return util.getFriendlySize(bytes) or "0 B"
 end
 
 -- Removes our comics from KOReader's own reading history and "last file", so

@@ -1290,6 +1290,33 @@ local function libraryGroups(source)
     return Library.groups(source.id, visible(Comics.list(Paths.library(source.id))))
 end
 
+-- The comics that were finished, from a list that may or may not already carry
+-- a status (Library.groups sets it; Comics.list does not).
+local function readChapters(comics)
+    local read = {}
+    for __, c in ipairs(comics) do
+        local status = c.status or Comics.progress(c.path).status
+        if status == "read" then table.insert(read, c) end
+    end
+    return read
+end
+
+-- Asks before deleting them, and says how much space that frees. `message` is
+-- called with (how many, how much) so each screen can word it its own way.
+function ApiKomic:deleteReadChapters(comics, message)
+    if #comics == 0 then return showMessage(_("Nothing to delete.")) end
+    local size = Comics.sizeText(comics)
+    UIManager:show(ConfirmBox:new{
+        text = message(#comics, size),
+        ok_text = _("Delete"),
+        ok_callback = function()
+            for __, c in ipairs(comics) do Comics.delete(c.path) end
+            showMessage(T(_("Deleted: %1 chapters, %2 freed."), #comics, size))
+            self:navRefresh()
+        end,
+    })
+end
+
 -- Sort button (a footer button in the grid/cover views, the first row in the simple list).
 function ApiKomic:sortAction(kind)
     local s = Settings.get()
@@ -1488,6 +1515,15 @@ function ApiKomic:seriesActions(source, key, name, comics, collection_id)
             UIManager:close(dialog)
             Store.collectionRemove(collection_id, key)
             self:navRefresh()
+        end }})
+    end
+    local read = readChapters(comics)
+    if #read > 0 then
+        table.insert(rows, {{ text = T(_("Delete read chapters (%1)"), #read), callback = function()
+            UIManager:close(dialog)
+            self:deleteReadChapters(read, function(n, size)
+                return T(_("Delete the %1 read chapters of \"%2\"? That frees about %3."), n, name, size)
+            end)
         end }})
     end
     table.insert(rows, {{ text = _("Delete all chapters"), callback = function()
@@ -2869,6 +2905,17 @@ function ApiKomic:showSettings(entry)
             callback = function()
                 if not source then return showMessage(_("No sources available")) end
                 self:navPush{ screen = "newchapters", source = source }
+            end,
+        },
+        {
+            text = _("Delete read chapters"),
+            callback = function()
+                if not source then return showMessage(_("No sources available")) end
+                local all = Comics.list(Paths.library(source.id))
+                for __, c in ipairs(Comics.list(Paths.history(source.id))) do table.insert(all, c) end
+                self:deleteReadChapters(readChapters(all), function(n, size)
+                    return T(_("Delete the %1 read chapters from the library and History? That frees about %2."), n, size)
+                end)
             end,
         },
     }

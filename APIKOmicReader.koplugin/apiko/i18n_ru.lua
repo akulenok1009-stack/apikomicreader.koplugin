@@ -296,6 +296,15 @@ return {
     ["Retry"] = "Повторить",
     ["Add to favorites"] = "В избранное",
     ["Remove from favorites"] = "Убрать из избранного",
+
+    ["Delete read chapters"] = "Удалить прочитанные",
+    ["Delete read chapters (%1)"] = "Удалить прочитанные (%1)",
+    ["Delete the %1 read chapters of \"%2\"? That frees about %3."] =
+        "Удалить прочитанные главы (%1) «%2»? Освободится около %3.",
+    ["Delete the %1 read chapters from the library and History? That frees about %2."] =
+        "Удалить прочитанные главы (%1) из библиотеки и истории? Освободится около %2.",
+    ["Nothing to delete."] = "Нечего удалять.",
+    ["Deleted: %1 chapters, %2 freed."] = "Удалено глав: %1, освобождено %2.",
     ["Chapters downloaded before this version don't remember their title on the site, so there is nothing to check. Download a chapter again to make it work."] =
         "Главы, скачанные до этого обновления, не помнят свой тайтл на сайте — проверить нечего. Скачайте главу заново, чтобы это заработало.",
 }
