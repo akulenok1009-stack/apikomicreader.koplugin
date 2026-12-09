@@ -31,6 +31,10 @@ local T = require("ffi/util").template
 
 local Screen = Device.screen
 
+-- Covers are held in memory only while they are being browsed. A search can
+-- return hundreds of items, and 512 MB has to cover KOReader too.
+local MAX_THUMBS = 60
+
 local function freeWidget(w)
     if w and w.free then w:free() end
 end
@@ -322,6 +326,7 @@ function Browser:init()
     self.per_page = self.cols * self.rows
     self.page = math.min(math.max(self.start_page or 1, 1), self:pageCount())
     self.thumbs = {}  -- item -> image data, or false when unavailable
+    self.thumb_order = {}  -- items in the order their covers were fetched
     self.generation = 0
     self.ges_events = {
         Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
@@ -444,6 +449,20 @@ function Browser:setBanner(banner)
     self:update()
 end
 
+-- Keeps a cover in memory, dropping the least recently fetched ones. The
+-- bytes stay on disk (apiko/thumbs.lua), so a dropped cover is cheap to bring
+-- back.
+function Browser:rememberThumb(item, data)
+    if self.thumbs[item] == nil then
+        table.insert(self.thumb_order, item)
+        while #self.thumb_order > MAX_THUMBS do
+            local oldest = table.remove(self.thumb_order, 1)
+            self.thumbs[oldest] = nil
+        end
+    end
+    self.thumbs[item] = data
+end
+
 function Browser:loadThumbs()
     if not self.fetch_thumb then return end
     local generation = self.generation
@@ -458,7 +477,7 @@ function Browser:loadThumbs()
         if not cell then return end
         local ok, data = pcall(self.fetch_thumb, cell.item)
         if not ok then logger.warn("APIKOmic: cover failed:", data) end
-        self.thumbs[cell.item] = ok and data or false
+        self:rememberThumb(cell.item, ok and data or false)
         cell:refresh()
         UIManager:setDirty(self, function() return "ui", cell.dimen end)
         UIManager:scheduleIn(0.05, step)

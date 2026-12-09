@@ -74,8 +74,27 @@ function Comics.find(dir, key)
     end
 end
 
+-- Every comic in dir as one "<source>_<id>" -> path table, from a single pass
+-- over the folder. Comics.find() walks the folder itself, so asking it about
+-- a whole chapter list one chapter at a time is quadratic: 300 chapters in a
+-- 300-file library is 90 000 folder entries on a slow eMMC.
+function Comics.index(dir)
+    local map = {}
+    for name in lfs.dir(dir) do
+        if name:match("%.cbz$") then
+            local source_id, id = Comics.parseName(name)
+            if source_id then map[source_id .. "_" .. id] = dir .. "/" .. name end
+        end
+    end
+    return map
+end
+
 local READ_AT = 0.97  -- this far through counts as read
 local progress_cache = {}  -- path -> { mtime = progress file time, result = {...} }
+local progress_cached = 0
+-- A library of a few hundred titles is normal; the cache only exists to stop
+-- the same file being read twice while one screen is drawn.
+local PROGRESS_CACHE_MAX = 400
 
 -- Reading state of a comic, from the progress KOReader keeps next to it:
 -- { status = "unread" | "reading" | "read", percent = 0..1, last_read = time }.
@@ -107,7 +126,16 @@ function Comics.progress(path)
             result.status = "reading"
         end
     end
-    if mtime then progress_cache[path] = { mtime = mtime, result = result } end
+    if mtime then
+        if not progress_cache[path] then
+            -- Cheap and good enough: the next screen reads what it needs again.
+            if progress_cached >= PROGRESS_CACHE_MAX then
+                progress_cache, progress_cached = {}, 0
+            end
+            progress_cached = progress_cached + 1
+        end
+        progress_cache[path] = { mtime = mtime, result = result }
+    end
     return result
 end
 

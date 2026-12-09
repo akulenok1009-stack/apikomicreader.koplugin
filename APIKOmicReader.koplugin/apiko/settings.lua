@@ -27,6 +27,9 @@ local DEFAULTS = {
     parallel_downloads = 2,
     -- What to set Panels+ to when one of our comics opens: "manga", "comic" or "off".
     panels_mode = "manga",
+    -- What to do at the end of a downloaded chapter: "auto" opens the next
+    -- chapter of the same title, "ask" offers it, "off" leaves it to KOReader.
+    next_chapter = "auto",
     -- Interface size: "normal", "large" or "xlarge" (see apiko/ui.lua).
     ui_scale = "large",
     -- Plugin language: "auto" (follow KOReader), "ru" or "en".

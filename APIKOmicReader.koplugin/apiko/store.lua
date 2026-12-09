@@ -252,7 +252,9 @@ end
 -- True if the whole title is queued, or (when chapter_id is given) that chapter.
 function Store.isQueued(source_id, item_id, chapter_id)
     for __, e in ipairs(get("queue")) do
-        if e.source == source_id and e.item.id == item_id then
+        -- `e.item` is guarded: a queue file written by an older version, or
+        -- damaged by a crash, must not take the whole screen down.
+        if e.source == source_id and e.item and e.item.id == item_id then
             if e.chapter_id == nil then return true end
             if chapter_id ~= nil and e.chapter_id == chapter_id then return true end
         end

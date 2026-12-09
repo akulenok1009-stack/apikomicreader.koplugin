@@ -29,6 +29,7 @@ local Settings = require("apiko.settings")
 local Sites = require("apiko.sites")
 local Sources = require("apiko.sources")
 local Store = require("apiko.store")
+local Thumbs = require("apiko.thumbs")
 local UI = require("apiko.ui")
 local ZipWriter = require("apiko.zipwriter")
 local I18n = require("apiko.i18n")
@@ -43,6 +44,7 @@ local adult_unlocked = false -- PIN entered since the plugin was last left or th
 local return_nav = nil       -- screens to restore after closing a comic opened from the plugin
 local return_ready = false   -- that comic was closed: restore return_nav in the file manager
 local queue_running = false   -- the download queue is being processed
+local opening_next = false    -- the next chapter is being opened at the end of one
 
 local VIEW_MODES = {
     { id = "grid", text = _("Grid with covers") },
@@ -54,6 +56,12 @@ local PANELS_MODES = {
     { id = "manga", text = _("Manga (right to left)") },
     { id = "comic", text = _("Comic (left to right)") },
     { id = "off", text = _("Leave Panels+ as it is") },
+}
+
+local NEXT_CHAPTER_MODES = {
+    { id = "auto", text = _("Open the next chapter right away") },
+    { id = "ask", text = _("Ask first") },
+    { id = "off", text = _("Never") },
 }
 
 local FILE_NAMES = {
@@ -771,8 +779,15 @@ end
 
 function ApiKomic:fetchThumb(source, item)
     if not item.thumb then return nil end
+    -- Covers change rarely and are small: read them from the folder first, so
+    -- going back to a page of results doesn't touch the network again.
+    local cached = Thumbs.get(item.thumb)
+    if cached then return cached end
     local data = Http.get(item.thumb, { referer = source.base .. "/", user_agent = source.user_agent })
-    if data and isSupported(imageExt(data)) then return data end
+    if data and isSupported(imageExt(data)) then
+        Thumbs.put(item.thumb, data)
+        return data
+    end
     return nil
 end
 
@@ -1895,11 +1910,27 @@ end
 function ApiKomic:saveChapter(source, item, chapter, status, run)
     local key = Comics.key(source.id, chapter.id)
     local library_dir, history_dir = Paths.library(source.id), Paths.history(source.id)
-    if Comics.find(library_dir, key) then return "skipped" end
-    local in_history = Comics.find(history_dir, key)
-    if in_history and Comics.move(in_history, library_dir) then return "saved" end
+    run = run or {}
+    -- A whole-title download asks about every chapter. Scanning the two
+    -- folders once and keeping the answer up to date costs two passes for the
+    -- whole title instead of two per chapter.
+    run.library_index = run.library_index or Comics.index(library_dir)
+    run.history_index = run.history_index or Comics.index(history_dir)
+    if run.library_index[key] then return "skipped" end
+    local in_history = run.history_index[key]
+    if in_history then
+        local moved = Comics.move(in_history, library_dir)
+        if moved then
+            run.history_index[key] = nil
+            run.library_index[key] = moved
+            return "saved"
+        end
+    end
     local path, err = self:fetchChapter(source, item, chapter, library_dir, status, run)
-    if path then return "saved" end
+    if path then
+        run.library_index[key] = path
+        return "saved"
+    end
     return nil, err
 end
 
@@ -1947,10 +1978,10 @@ function ApiKomic:askRange(source, item, chapters)
 end
 
 function ApiKomic:confirmBulk(source, item, chapters)
-    local library_dir = Paths.library(source.id)
+    local have = Comics.index(Paths.library(source.id))
     local todo = 0
     for __, c in ipairs(chapters) do
-        if not Comics.find(library_dir, Comics.key(source.id, c.id)) then todo = todo + 1 end
+        if not have[Comics.key(source.id, c.id)] then todo = todo + 1 end
     end
     if todo == 0 then return showMessage(_("Those chapters are already in the library.")) end
     UIManager:show(ConfirmBox:new{
@@ -2285,6 +2316,54 @@ function ApiKomic:onCloseDocument()
     end
 end
 
+-- The next chapter of the same title, as a path, or nil when this is the last
+-- one. Only the folder the file is in is searched: History and the Library
+-- each keep their own chapters, and that is where the next one lives.
+function ApiKomic:nextChapter(file)
+    local dir = file:match("^(.*)/[^/]+$")
+    local source_id = Comics.parseName(file:match("([^/]+)$") or "")
+    if not dir or not source_id then return nil end
+    for __, group in ipairs(Library.groups(source_id, Comics.list(dir))) do
+        for i, comic in ipairs(group.comics) do
+            if comic.path == file then
+                local following = group.comics[i + 1]
+                return following and following.path or nil
+            end
+        end
+    end
+end
+
+-- End of a chapter: go on to the next one instead of showing KOReader's own
+-- "open next file" dialog, which picks files by name and would land on a
+-- random chapter of the folder.
+function ApiKomic:onEndOfBook()
+    local file = self.ui.document and self.ui.document.file
+    if not file or not Paths.isOurs(file) then return false end
+    local mode = Settings.get().next_chapter or "auto"
+    if mode == "off" then return false end
+    local path = self:nextChapter(file)
+    if not path then return false end  -- last chapter: leave it to KOReader
+
+    local function open()
+        opening_next = false
+        require("apps/reader/readerui"):showReader(path)
+    end
+    if mode == "auto" then
+        -- A second "next page" while the switch is happening would open it twice.
+        if opening_next then return true end
+        opening_next = true
+        UIManager:nextTick(open)
+    else
+        local _, _, _, title = Comics.parseName(path:match("([^/]+)$") or "")
+        UIManager:show(ConfirmBox:new{
+            text = T(_("Next chapter: %1"), title or path),
+            ok_text = _("Open"),
+            ok_callback = open,
+        })
+    end
+    return true
+end
+
 function ApiKomic:onSuspend()
     if Settings.get().pin_hash and adult_unlocked then
         adult_unlocked = false
@@ -2524,6 +2603,16 @@ function ApiKomic:showSettings(entry)
             callback = function()
                 self:pickChoice(_("When a comic opens, set Panels+ to"), PANELS_MODES, s.panels_mode, function(id)
                     s.panels_mode = id
+                    Settings.save()
+                    self:navRefresh()
+                end)
+            end,
+        },
+        {
+            text = T(_("Next chapter: %1"), choiceText(NEXT_CHAPTER_MODES, s.next_chapter)),
+            callback = function()
+                self:pickChoice(_("At the end of a chapter"), NEXT_CHAPTER_MODES, s.next_chapter, function(id)
+                    s.next_chapter = id
                     Settings.save()
                     self:navRefresh()
                 end)

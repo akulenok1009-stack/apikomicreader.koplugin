@@ -276,4 +276,11 @@ return {
 
     ["Popular"] = "Популярное",
     ["Latest"] = "Новинки",
+
+    ["Next chapter: %1"] = "Следующая глава: %1",
+    ["At the end of a chapter"] = "В конце главы",
+    ["Open the next chapter right away"] = "Сразу открывать следующую главу",
+    ["Ask first"] = "Спрашивать",
+    ["Never"] = "Никогда",
+    ["Open"] = "Открыть",
 }
