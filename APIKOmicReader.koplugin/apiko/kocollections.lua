@@ -9,6 +9,10 @@ local _ = require("apiko.i18n").T
 
 local KoCollections = {}
 
+-- KOReader's own "Favorites" collection: readcollection.lua creates it on
+-- start-up, so it is always there and always has this name.
+KoCollections.FAVORITES = "favorites"
+
 -- KOReader's collections module, up to date with its file, or nil.
 local function rc()
     local ok, m = pcall(require, "readcollection")
@@ -76,6 +80,12 @@ function KoCollections.count(name, paths)
         if coll[real(path)] then n = n + 1 end
     end
     return n
+end
+
+-- True when every one of the files is in the collection.
+function KoCollections.isIn(name, paths)
+    if type(paths) ~= "table" or #paths == 0 then return false end
+    return KoCollections.count(name, paths) == #paths
 end
 
 -- Adds the files to the collection, creating it if needed.

@@ -1472,16 +1472,17 @@ end
 
 function ApiKomic:seriesActions(source, key, name, comics, collection_id)
     local dialog
-    local rows = {
-        {{ text = _("Collections…"), callback = function()
-            UIManager:close(dialog)
-            self:pickCollection(source, key, name)
-        end }},
-        {{ text = _("KOReader collections…"), callback = function()
-            UIManager:close(dialog)
-            self:pickKoCollection(name, pathsOf(comics), name)
-        end }},
-    }
+    local rows = {}
+    local fav = self:favoriteRow(pathsOf(comics), function() UIManager:close(dialog) end)
+    if fav then table.insert(rows, fav) end
+    table.insert(rows, {{ text = _("Collections…"), callback = function()
+        UIManager:close(dialog)
+        self:pickCollection(source, key, name)
+    end }})
+    table.insert(rows, {{ text = _("KOReader collections…"), callback = function()
+        UIManager:close(dialog)
+        self:pickKoCollection(name, pathsOf(comics), name)
+    end }})
     if collection_id then
         table.insert(rows, {{ text = _("Remove from this collection"), callback = function()
             UIManager:close(dialog)
@@ -1546,6 +1547,37 @@ function ApiKomic:collectionActions(source, collection)
 end
 
 -- collection_id: set when shown inside that collection.
+-- One tap into (or out of) KOReader's own "Favorites", without the collection
+-- picker: that is what people mean by "add to favourites".
+function ApiKomic:toggleFavorite(paths, title)
+    if not KoCollections.available() then
+        return showMessage(_("This version of KOReader has no collections. Update KOReader to use them."))
+    end
+    if #paths == 0 then return showMessage(_("There are no comics to add.")) end
+    if KoCollections.isIn(KoCollections.FAVORITES, paths) then
+        KoCollections.remove(KoCollections.FAVORITES, paths)
+        showMessage(T(_("Removed from \"%1\"."), _("Favorites")))
+    else
+        KoCollections.add(KoCollections.FAVORITES, paths)
+        showMessage(T(_("Added to \"%1\"."), _("Favorites")))
+    end
+end
+
+-- The row for that, or nil on a KOReader without collections. `close` is how
+-- the caller closes its dialog (the dialog does not exist yet when the rows
+-- are built, so it has to be a closure).
+function ApiKomic:favoriteRow(paths, close)
+    if not KoCollections.available() then return nil end
+    local inside = KoCollections.isIn(KoCollections.FAVORITES, paths)
+    return {{
+        text = inside and _("Remove from favorites") or _("Add to favorites"),
+        callback = function()
+            if close then close() end
+            self:toggleFavorite(paths)
+        end,
+    }}
+end
+
 function ApiKomic:comicActions(source, item, in_library, collection_id)
     local dialog
     local rows = {}
@@ -1562,6 +1594,8 @@ function ApiKomic:comicActions(source, item, in_library, collection_id)
     else
         local key = item.group_key or Library.keyOf(source.id, item)
         local name = item.series_name or Library.nameOf(source.id, item)
+        local fav = self:favoriteRow({ item.path }, function() UIManager:close(dialog) end)
+        if fav then table.insert(rows, fav) end
         table.insert(rows, {{
             text = _("Collections…"),
             callback = function()
