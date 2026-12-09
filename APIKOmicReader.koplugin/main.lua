@@ -145,6 +145,14 @@ local function showMessage(msg)
     UIManager:show(InfoMessage:new{ text = msg })
 end
 
+-- Trims what the user typed into a text field. Whitespace is spelled out
+-- rather than written as "%s": in a non-C locale "%s" can also match byte
+-- 0xA0, which is an ordinary continuation byte inside UTF-8 (the second byte
+-- of "Р"), and the last letter of a name would silently disappear.
+local function trimInput(text)
+    return (text:match("^[ \t\r\n]*(.-)[ \t\r\n]*$"))
+end
+
 -- Shows a message, repaints, and runs a blocking function. Returns its
 -- results, or nil and the error text if it raised one.
 local function busy(text, fn)
@@ -666,7 +674,7 @@ function ApiKomic:showSearch(source)
 
     local dialog
     local function currentQuery()
-        return dialog:getInputText():match("^%s*(.-)%s*$")
+        return trimInput(dialog:getInputText())
     end
 
     local function go()
@@ -1119,7 +1127,7 @@ function ApiKomic:askName(title, initial, callback)
         buttons = {{
             { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
             { text = _("OK"), is_enter_default = true, callback = function()
-                local name = dialog:getInputText():match("^%s*(.-)%s*$")
+                local name = trimInput(dialog:getInputText())
                 UIManager:close(dialog)
                 if name ~= "" then callback(name) end
             end },
@@ -2403,7 +2411,7 @@ function ApiKomic:editText(title, description, value, on_save)
         buttons = {{
             { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
             { text = _("Save"), is_enter_default = true, callback = function()
-                local v = dialog:getInputText():match("^%s*(.-)%s*$")
+                local v = trimInput(dialog:getInputText())
                 UIManager:close(dialog)
                 on_save(v)
                 Settings.save()
