@@ -12,8 +12,14 @@ local _ = require("apiko.i18n").T
 
 local Madara = {}
 
+-- Whitespace is spelled out rather than written as "%s": in a non-C locale
+-- "%s" can match byte 0xA0, which is a continuation byte inside UTF-8 (the
+-- second byte of "Р", for example), and it would cut a letter in half. These
+-- strings end up in file names.
+local SPACE = "[ \t\r\n\f\v]"
+
 local function trim(s)
-    return (s:gsub("^%s*(.-)%s*$", "%1"))
+    return (s:gsub("^" .. SPACE .. "*(.-)" .. SPACE .. "*$", "%1"))
 end
 
 local function origin(url)
@@ -34,9 +40,9 @@ end
 local function chapterNumber(text, url)
     local number
     if text then
-        number = text:match("[Гг]лава%s*([%d]+[%.,]?[%d]*)")
-            or text:match("[Cc]hapter%s*([%d]+[%.,]?[%d]*)")
-            or text:match("^%s*([%d]+[%.,]?[%d]*)%s*$")
+        number = text:match("[Гг]лава" .. SPACE .. "*([%d]+[%.,]?[%d]*)")
+            or text:match("[Cc]hapter" .. SPACE .. "*([%d]+[%.,]?[%d]*)")
+            or text:match("^" .. SPACE .. "*([%d]+[%.,]?[%d]*)" .. SPACE .. "*$")
     end
     if not number and url then
         number = url:match("chapter[-_/]?([%d]+[%.,]?[%d]*)")

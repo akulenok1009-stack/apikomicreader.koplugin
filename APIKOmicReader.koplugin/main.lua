@@ -1817,8 +1817,9 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
 
     -- Pages KOReader can't display: download them only if the user agrees.
     local names, count = unsupportedFormats(pages)
+    local formats
     if #names > 0 then
-        local formats = table.concat(names, "/")
+        formats = table.concat(names, "/")
         local allow = chapter.allow_unsupported or run.unsupported
         if allow == nil then
             local text = formatWarning(source, chapter.title, names, count, #pages)
@@ -1832,7 +1833,6 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
             return nil
         end
         for __, page in ipairs(pages) do page.allow_unsupported = true end
-        run.saved_unsupported = formats
     end
 
     local settings = Settings.get()
@@ -1864,9 +1864,20 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         return nil, derr
     end
     zip:close()
-    os.rename(part, final)
+    local renamed, rerr = os.rename(part, final)
+    if not renamed then
+        -- The file is complete but cannot take its final name (the file system
+        -- refused it, or something else holds it). Say so instead of handing
+        -- back a path that doesn't exist.
+        logger.warn("APIKOmic: cannot rename", part, final, rerr)
+        os.remove(part)
+        return nil, T(_("Cannot write file: %1"), tostring(rerr))
+    end
     -- Remember which title this chapter belongs to (the library groups by it).
     pcall(Store.setChapterMeta, Comics.key(source.id, chapter.id), item.title, chapter.number)
+    -- Only now, when the chapter really is on disk, is the format worth
+    -- reporting in the summary.
+    if formats then run.saved_unsupported = formats end
     return final
 end
 

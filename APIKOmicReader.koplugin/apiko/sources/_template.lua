@@ -39,11 +39,13 @@
     * Keep the comma at the end of each line inside { ... }.
     * true / false / nil are written without quotes. nil means "nothing".
     * If you break something, compare with this template or with
-      mangadex.lua / nhentai.lua / archive.lua in the same folder.
+      mangadex.lua / comx.lua in the same folder.
 =============================================================================
 --]]
 
-local _ = require("gettext")
+-- The plugin's own translator (Russian, English, or whatever KOReader uses),
+-- not KOReader's gettext: this way the labels below are translated too.
+local _ = require("apiko.i18n").T
 local Http = require("apiko.http")
 
 -----------------------------------------------------------------------------

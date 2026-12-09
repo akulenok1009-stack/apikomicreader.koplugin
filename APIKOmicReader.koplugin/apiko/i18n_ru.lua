@@ -273,4 +273,7 @@ return {
     ["File names: %1"] = "Имена файлов: %1",
     ["Latin (transliterated)"] = "Латиница (транслит)",
     ["As in the source"] = "Как в источнике",
+
+    ["Popular"] = "Популярное",
+    ["Latest"] = "Новинки",
 }

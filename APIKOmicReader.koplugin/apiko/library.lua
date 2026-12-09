@@ -5,6 +5,7 @@
 local _ = require("apiko.i18n").T
 
 local Comics = require("apiko.comics")
+local Names = require("apiko.names")
 local Store = require("apiko.store")
 
 local Library = {}
@@ -46,11 +47,10 @@ local function naturalLess(a, b)
     return (#a - i) < (#b - j)
 end
 
--- Same characters the downloader strips from file names, so a recorded
+-- The same cleaning the downloader applies to file names, so a recorded
 -- series title and the one read back from a file name give the same key.
 local function normalize(name)
-    name = name:gsub("[%c/\\:%*%?\"<>|]", " "):gsub("%s+", " ")
-    return (name:match("^%s*(.-)%s*$")):lower()
+    return Names.safe(name):lower()
 end
 
 function Library.key(source_id, name)

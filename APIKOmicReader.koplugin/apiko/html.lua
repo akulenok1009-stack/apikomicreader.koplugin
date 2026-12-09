@@ -36,13 +36,20 @@ end
 
 -- Visible text of a piece of markup: tags dropped, entities decoded, runs of
 -- whitespace collapsed.
+--
+-- Whitespace is spelled out instead of using "%s": in a non-C locale Lua's
+-- "%s" can match byte 0xA0, which is a perfectly ordinary continuation byte
+-- inside UTF-8 (it is the second byte of "Р", for one), and the text would
+-- come out with a broken letter in it. This text becomes a file name.
+local SPACE = "[ \t\r\n\f\v]"
+
 function Html.text(inner)
     if type(inner) ~= "string" then return "" end
-    inner = inner:gsub("<br%s*/?>", " ")
+    inner = inner:gsub("<br" .. SPACE .. "*/?>", " ")
     inner = inner:gsub("<[^>]->", " ")
     inner = Html.decode(inner)
-    inner = inner:gsub("%s+", " ")
-    return (inner:gsub("^%s*(.-)%s*$", "%1"))
+    inner = inner:gsub(SPACE .. "+", " ")
+    return (inner:gsub("^" .. SPACE .. "*(.-)" .. SPACE .. "*$", "%1"))
 end
 
 -- Value of an attribute inside a tag's attribute string.
