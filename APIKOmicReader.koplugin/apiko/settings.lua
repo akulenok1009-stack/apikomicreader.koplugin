@@ -34,6 +34,10 @@ local DEFAULTS = {
     -- already on the device, instead of stopping at the chapter list. Off: the
     -- tap always opens the chapter list (long-press still has "Details").
     quick_open = true,
+    -- "normal" or "fast": how much of the next pages KOReader keeps rendered
+    -- (see main.lua, applyPageSpeed). Fast writes two of KOReader's own
+    -- defaults and needs a restart.
+    page_speed = "normal",
     -- Interface size: "normal", "large" or "xlarge" (see apiko/ui.lua).
     ui_scale = "large",
     -- Plugin language: "auto" (follow KOReader), "ru" or "en".

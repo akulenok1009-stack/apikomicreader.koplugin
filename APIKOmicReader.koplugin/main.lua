@@ -74,6 +74,11 @@ local QUICK_OPEN_MODES = {
     { id = "list", text = _("Show the chapter list") },
 }
 
+local PAGE_SPEED_MODES = {
+    { id = "normal", text = _("Normal (KOReader's defaults)") },
+    { id = "fast", text = _("Keep more pages ready") },
+}
+
 local PLUGIN_LANGUAGES = {
     { id = "auto", text = _("Same as KOReader") },
     { id = "ru", text = _("Russian") },
@@ -625,6 +630,16 @@ function ApiKomic:pickSource()
             end,
         }})
     end
+    -- Adding a site belongs here too: this is the screen where you look for
+    -- another source, and it used to be buried three taps deep in Settings.
+    table.insert(rows, {{ text = _("Add a site…"), callback = function()
+        UIManager:close(dialog)
+        self:addSite()
+    end }})
+    table.insert(rows, {{ text = _("My sites"), callback = function()
+        UIManager:close(dialog)
+        self:navPush{ screen = "mysites" }
+    end }})
     dialog = ButtonDialog:new{ title = _("Source"), buttons = rows }
     UIManager:show(dialog)
 end
@@ -844,6 +859,16 @@ local function shortName(title, comic)
     local name = comic.title
     if name:sub(1, #prefix) == prefix and #name > #prefix then return name:sub(#prefix + 1) end
     return name
+end
+
+-- The highest chapter number among the downloaded chapters, or nil when the
+-- title's files carry no numbers at all.
+local function newestNumber(comics)
+    local newest
+    for __, c in ipairs(comics) do
+        if c.number and (not newest or c.number > newest) then newest = c.number end
+    end
+    return newest
 end
 
 function ApiKomic:showResults(entry)
@@ -1182,6 +1207,41 @@ function ApiKomic:showChapters(entry)
             callback = function() self:openComic(resume.path) end,
         })
     end
+    -- Chapters the site has after the newest one on the device: one tap puts
+    -- them in the download queue.
+    local newest = title and newestNumber(title.comics)
+    local newer = newest and Library.newerThan(entry.chapters, newest)
+    if newer and #newer > 0 then
+        table.insert(items, {
+            text = T(_("New chapters: %1"), #newer),
+            mandatory = _("add to the download queue"),
+            callback = function()
+                local added = 0
+                for __, c in ipairs(newer) do
+                    if Store.addToQueue(source.id, item, c) then added = added + 1 end
+                end
+                if added == 0 then return showMessage(_("Already in the download queue.")) end
+                showMessage(T(_("Added to the download queue (%1)."), added))
+                self:queueChanged()
+            end,
+        })
+    end
+    -- The title itself, in one tap: bookmarks used to be two screens away.
+    local bookmarked = Store.isBookmarked(source.id, item.id)
+    table.insert(items, {
+        text = bookmarked and _("Remove bookmark") or _("Bookmark"),
+        mandatory = bookmarked and _("in bookmarks") or nil,
+        callback = function()
+            if bookmarked then
+                Store.removeBookmark(source.id, item.id)
+                showMessage(_("Bookmark removed."))
+            else
+                Store.addBookmark(source.id, item, item.subtitle)
+                showMessage(_("Bookmarked."))
+            end
+            self:navRefresh()
+        end,
+    })
     table.insert(items, {
         text = _("Download chapters…"),
         mandatory = T(_("%1 chapters"), #readingOrder(entry.chapters)),
@@ -2789,24 +2849,40 @@ function ApiKomic:addSite()
                 return Sites.add(value)
             end)
             if not cfg then
-                showMessage(err)
+                -- Sites that hide their theme, or answer the check with an
+                -- error, can still be added by hand: the user may know better.
+                UIManager:show(ConfirmBox:new{
+                    text = T(_("%1\n\nSave the address anyway? The plugin will try to read it as a Madara site; if it isn't one, nothing will load."),
+                        err or _("The site could not be checked.")),
+                    ok_text = _("Save anyway"),
+                    ok_callback = function()
+                        local raw, werr = Sites.addRaw(value)
+                        if not raw then return showMessage(werr) end
+                        self:siteAdded(raw)
+                    end,
+                })
                 return
             end
-            local source = Sites.source(cfg)
-            if not source then
-                showMessage(_("The site was saved, but the plugin cannot read it yet."))
-                return
-            end
-            if not Sources.add(source) then
-                showMessage(_("A site with this address is already in the list."))
-                return
-            end
-            Settings.get().active_source = source.id
-            Settings.save()
-            self.nav = { { screen = "home" } }
-            self:navShow()
-            showMessage(T(_("Site added: %1"), source.name))
+            self:siteAdded(cfg)
         end)
+end
+
+-- Common tail of both ways of adding a site.
+function ApiKomic:siteAdded(cfg)
+    local source = Sites.source(cfg)
+    if not source then
+        showMessage(_("The site was saved, but the plugin cannot read it yet."))
+        return
+    end
+    if not Sources.add(source) then
+        showMessage(_("A site with this address is already in the list."))
+        return
+    end
+    Settings.get().active_source = source.id
+    Settings.save()
+    self.nav = { { screen = "home" } }
+    self:navShow()
+    showMessage(T(_("Site added: %1"), source.name))
 end
 
 function ApiKomic:showMySites(entry)
@@ -2895,6 +2971,42 @@ function ApiKomic:testConnection(source)
             showMessage(err)
         end
     end)
+end
+
+-- Page turns are KOReader's work, not ours: it renders each page with MuPDF and
+-- keeps rendered pages in a cache whose size comes from free memory. Two of
+-- KOReader's own constants (defaults.lua) decide how many pages are kept and
+-- how far ahead it pre-renders; they are read once at start-up, hence the
+-- restart. Written through KOReader's own settings object, which backs the file
+-- up, so other customised defaults survive.
+function ApiKomic:applyPageSpeed(mode)
+    if not G_defaults or not G_defaults.saveSetting then
+        return nil, _("KOReader's settings are not available.")
+    end
+    local ok, err = pcall(function()
+        if mode == "fast" then
+            G_defaults:saveSetting("DHINTCOUNT", 2)
+            G_defaults:saveSetting("DGLOBAL_CACHE_SIZE_MINIMUM", 32 * 1024 * 1024)
+        else
+            -- KOReader's own values: 1 page ahead, 16 MB of cache.
+            G_defaults:saveSetting("DHINTCOUNT", 1)
+            G_defaults:saveSetting("DGLOBAL_CACHE_SIZE_MINIMUM", 16 * 1024 * 1024)
+        end
+        G_defaults:flush()
+    end)
+    if not ok then
+        return nil, T(_("Could not change KOReader's settings: %1"), tostring(err))
+    end
+    return true
+end
+
+-- A full screen refresh on almost every page is the other thing that makes
+-- turns look slow, and it is a KOReader setting. Say where it lives.
+function ApiKomic:pageSpeedHint()
+    local ok, day = pcall(function() return (UIManager:getRefreshRate()) end)
+    if ok and type(day) == "number" and day <= 2 then
+        return _("KOReader redraws the whole screen almost every page: Reader menu → Screen → Full refresh rate.")
+    end
 end
 
 function ApiKomic:showSettings(entry)
@@ -3011,6 +3123,21 @@ function ApiKomic:showSettings(entry)
                         s.quick_open = id == "read"
                         Settings.save()
                         self:navRefresh()
+                    end)
+            end,
+        },
+        {
+            text = T(_("Page turns: %1"), choiceText(PAGE_SPEED_MODES, s.page_speed or "normal")),
+            mandatory = self:pageSpeedHint(),
+            callback = function()
+                self:pickChoice(_("How many pages KOReader keeps ready"),
+                    PAGE_SPEED_MODES, s.page_speed or "normal", function(id)
+                        local ok, err = self:applyPageSpeed(id)
+                        if not ok then return showMessage(err) end
+                        s.page_speed = id
+                        Settings.save()
+                        self:navRefresh()
+                        showMessage(_("Restart KOReader for this to take effect."))
                     end)
             end,
         },

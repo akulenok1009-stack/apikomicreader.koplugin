@@ -312,4 +312,18 @@ return {
     ["Deleted: %1 chapters, %2 freed."] = "Удалено глав: %1, освобождено %2.",
     ["Chapters downloaded before this version don't remember their title on the site, so there is nothing to check. Download a chapter again to make it work."] =
         "Главы, скачанные до этого обновления, не помнят свой тайтл на сайте — проверить нечего. Скачайте главу заново, чтобы это заработало.",
+    ["Normal (KOReader's defaults)"] = "Обычное (как в KOReader)",
+    ["Keep more pages ready"] = "Держать больше страниц готовыми",
+    ["New chapters: %1"] = "Новые главы: %1",
+    ["add to the download queue"] = "в очередь загрузки",
+    ["in bookmarks"] = "в закладках",
+    ["%1\n\nSave the address anyway? The plugin will try to read it as a Madara site; if it isn't one, nothing will load."] = "%1\n\nВсё равно сохранить адрес? Плагин будет читать его как сайт на Madara; если это не так, ничего не загрузится.",
+    ["The site could not be checked."] = "Не удалось проверить сайт.",
+    ["Save anyway"] = "Всё равно сохранить",
+    ["KOReader's settings are not available."] = "Настройки KOReader недоступны.",
+    ["Could not change KOReader's settings: %1"] = "Не удалось изменить настройки KOReader: %1",
+    ["KOReader redraws the whole screen almost every page: Reader menu → Screen → Full refresh rate."] = "KOReader перерисовывает весь экран почти на каждой странице: меню Reader → Экран → Полное обновление.",
+    ["Page turns: %1"] = "Перелистывание: %1",
+    ["How many pages KOReader keeps ready"] = "Сколько страниц KOReader держит готовыми",
+    ["Restart KOReader for this to take effect."] = "Перезапустите KOReader, чтобы это подействовало.",
 }

@@ -120,19 +120,26 @@ function Sites.detect(url)
     return nil
 end
 
--- Checks an address and, if it is a Madara site, saves it.
--- Returns the config, or nil and a message for the user.
-function Sites.add(url)
+-- "example.org/" -> "https://example.org", or nil and a message.
+local function normalize(url)
     local base = (url or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("/+$", "")
     if base == "" then return nil, _("Enter the site's address.") end
     if not base:match("^%a[%w+.-]*://") then base = "https://" .. base end
     if not base:match("^https?://") then
         return nil, _("Only http:// and https:// addresses are supported.")
     end
+    return base
+end
 
-    local kind, err = Sites.detect(base)
+-- Checks an address and, if it is a Madara site, saves it.
+-- Returns the config, or nil and a message for the user.
+function Sites.add(url)
+    local base, err = normalize(url)
+    if not base then return nil, err end
+
+    local kind, derr = Sites.detect(base)
     if not kind then
-        if err then return nil, err end
+        if derr then return nil, derr end
         return nil, _("This address doesn't look like a Madara site. The plugin can only read sites built on the Madara theme (most online manga sites are).")
     end
 
@@ -142,8 +149,25 @@ function Sites.add(url)
         base = base,
         kind = kind,
     }
-    local path, err = Sites.write(cfg)
-    if not path then return nil, err end
+    local path, err2 = Sites.write(cfg)
+    if not path then return nil, err2 end
+    return cfg
+end
+
+-- Saves the address without asking the site what it runs on: for sites that
+-- hide their theme from the check, or that answer the check with an error.
+-- The plugin still reads it as a Madara site; if it isn't one, it won't work.
+function Sites.addRaw(url)
+    local base, err = normalize(url)
+    if not base then return nil, err end
+    local cfg = {
+        id = Sites.idFromUrl(base),
+        name = Sites.nameFromUrl(base),
+        base = base,
+        kind = "madara",
+    }
+    local path, werr = Sites.write(cfg)
+    if not path then return nil, werr end
     return cfg
 end
 
