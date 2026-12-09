@@ -31,6 +31,9 @@ local DEFAULTS = {
     ui_scale = "large",
     -- Plugin language: "auto" (follow KOReader), "ru" or "en".
     plugin_language = "auto",
+    -- Names of downloaded files: "latin" (transliterated and shortened, works
+    -- on any file system) or "native" (as written in the source).
+    file_names = "latin",
     -- pin_hash: set when a parental-controls PIN is configured.
 }
 

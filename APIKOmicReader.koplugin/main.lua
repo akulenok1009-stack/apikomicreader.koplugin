@@ -56,6 +56,11 @@ local PANELS_MODES = {
     { id = "off", text = _("Leave Panels+ as it is") },
 }
 
+local FILE_NAMES = {
+    { id = "latin", text = _("Latin (transliterated)") },
+    { id = "native", text = _("As in the source") },
+}
+
 local PLUGIN_LANGUAGES = {
     { id = "auto", text = _("Same as KOReader") },
     { id = "ru", text = _("Russian") },
@@ -1830,14 +1835,17 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         run.saved_unsupported = formats
     end
 
-    local title = Names.safe(chapter.file_title or chapter.title or item.title)
+    local settings = Settings.get()
+    local latin_names = (settings.file_names or "latin") == "latin"
+    local title = Names.title(chapter.file_title or chapter.title or item.title,
+        latin_names, latin_names and 80 or 180)
     local final = dir .. "/" .. Comics.fileName(source.id, chapter.id, item.adult or source.adult, title)
     local part = final .. ".part"
     local zip, zerr = ZipWriter.open(part)
     if not zip then
         -- Some file systems refuse Cyrillic (or other non-ASCII) names with
         -- "Invalid argument"; try the same name in Latin letters once.
-        local latin = Names.ascii(title)
+        local latin = Names.title(chapter.file_title or chapter.title or item.title, true, 80)
         if latin ~= title then
             final = dir .. "/" .. Comics.fileName(source.id, chapter.id, item.adult or source.adult, latin)
             part = final .. ".part"
@@ -2431,6 +2439,16 @@ function ApiKomic:showSettings(entry)
                     I18n.reset()
                     self:navRefresh()
                     showMessage(_("Restart KOReader to translate every screen."))
+                end)
+            end,
+        },
+        {
+            text = T(_("File names: %1"), choiceText(FILE_NAMES, s.file_names or "latin")),
+            callback = function()
+                self:pickChoice(_("File names"), FILE_NAMES, s.file_names or "latin", function(id)
+                    s.file_names = id
+                    Settings.save()
+                    self:navRefresh()
                 end)
             end,
         },

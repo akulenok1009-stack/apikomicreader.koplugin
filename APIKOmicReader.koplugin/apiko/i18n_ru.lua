@@ -268,4 +268,9 @@ return {
     ["reading"] = "читается",
     ["skipped (%1 images)"] = "пропущено (изображений: %1)",
     ["unknown"] = "неизвестно",
+
+    ["File names"] = "Имена файлов",
+    ["File names: %1"] = "Имена файлов: %1",
+    ["Latin (transliterated)"] = "Латиница (транслит)",
+    ["As in the source"] = "Как в источнике",
 }

@@ -16,23 +16,30 @@ local FORBIDDEN = {
 -- FAT allows 255 bytes per name; 180 leaves room for the prefix and ".cbz".
 local MAX_BYTES = 180
 
+-- Only spaces: every other whitespace byte was turned into one already, and
+-- "%s" would depend on the C locale again.
 local function trim(s)
-    return (s:gsub("^%s*(.-)%s*$", "%1"))
+    return (s:match("^ *(.-) *$"))
 end
 
--- Drops a trailing partial UTF-8 character (a lead byte, or a lead byte with
--- some of its continuation bytes).
+-- Drops a trailing UTF-8 character only when it is incomplete. A complete
+-- two-byte letter also ends with a continuation byte, so counting is the only
+-- way to tell the two cases apart.
 local function cutUtf8(s)
-    while #s > 0 do
-        local last = s:byte(-1)
-        if last >= 0x80 and last < 0xC0 then
-            s = s:sub(1, -2)          -- continuation byte: keep cutting
-        elseif last >= 0xC0 then
-            return s:sub(1, -2)       -- lead byte without its tail: drop it
-        else
-            return s
-        end
+    local i = #s
+    local continuations = 0
+    while i > 0 and s:byte(i) >= 0x80 and s:byte(i) < 0xC0 do
+        continuations = continuations + 1
+        i = i - 1
     end
+    if i == 0 then return s end
+    local lead = s:byte(i)
+    local needed
+    if lead >= 0xF0 then needed = 3
+    elseif lead >= 0xE0 then needed = 2
+    elseif lead >= 0xC0 then needed = 1
+    else return s end               -- plain ASCII: nothing to fix
+    if continuations < needed then return s:sub(1, i - 1) end
     return s
 end
 
@@ -48,7 +55,7 @@ function Names.safe(text)
             out[#out + 1] = char
         end
     end
-    s = trim(table.concat(out):gsub("%s+", " "))
+    s = trim(table.concat(out):gsub(" +", " "))
     if #s > MAX_BYTES then s = trim(cutUtf8(s:sub(1, MAX_BYTES))) end
     return s
 end
@@ -105,6 +112,29 @@ function Names.ascii(text)
     local result = Names.safe(table.concat(out))
     if result == "" then result = "comic" end
     return result
+end
+
+-- The title part of a downloaded file's name.
+-- `latin` transliterates it, `max` shortens it while keeping the chapter part
+-- at the end ("Series - Chapter 12"), so files stay distinguishable.
+function Names.title(file_title, latin, max)
+    local text = Names.safe(file_title)
+    if latin then text = Names.ascii(text) end
+    if max and #text > max then
+        local head, tail = text:match("^(.-) %- (.-)$")
+        if head and tail and #tail + 12 < max then
+            local room = max - #tail - 3
+            local cut = trim(cutUtf8(head:sub(1, room)))
+            -- Prefer a word boundary, so names don't end mid-word.
+            local whole = cut:match("^(.*) .*$")
+            if whole and #whole >= 12 then cut = whole end
+            text = cut .. " - " .. tail
+        else
+            text = trim(cutUtf8(text:sub(1, max)))
+        end
+    end
+    if text == "" then text = "comic" end
+    return text
 end
 
 return Names

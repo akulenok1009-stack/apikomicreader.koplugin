@@ -133,7 +133,9 @@ function Source:getChapters(item, opts)
     if not data or type(data.chapters) ~= "table" or #data.chapters == 0 then
         return nil, _("No chapters found.")
     end
-    local news_id = intText(data.news_id or item.id:match("/(%d+)%-"))
+    local news_id = data.news_id or item.id:match("/(%d+)%-")
+    if not news_id then return nil, _("No chapters found.") end
+    news_id = intText(news_id)
     local chapters = {}
     for __, chapter in ipairs(data.chapters) do
         local number = tonumber(chapter.number)
