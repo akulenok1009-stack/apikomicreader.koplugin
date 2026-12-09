@@ -285,4 +285,13 @@ return {
     ["Open"] = "Открыть",
     ["Looking for the next chapter…"] = "Ищу следующую главу…",
     ["Downloading %1…\n"] = "Скачиваю %1…\n",
+
+    ["New chapters"] = "Новые главы",
+    ["Check for new chapters"] = "Проверить новые главы",
+    ["Checking %1 of %2: %3"] = "Проверяю %1 из %2: %3",
+    ["%1 new chapters"] = "Новых глав: %1",
+    ["No new chapters."] = "Новых глав нет.",
+    ["Nothing to continue."] = "Нечего продолжать.",
+    ["Chapters downloaded before this version don't remember their title on the site, so there is nothing to check. Download a chapter again to make it work."] =
+        "Главы, скачанные до этого обновления, не помнят свой тайтл на сайте — проверить нечего. Скачайте главу заново, чтобы это заработало.",
 }

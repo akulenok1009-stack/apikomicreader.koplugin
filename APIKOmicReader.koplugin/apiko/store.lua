@@ -248,6 +248,22 @@ function Store.collectionRemove(id, key)
     put("collections", list)
 end
 
+-- Last opened -------------------------------------------------------------------
+-- Which comic of a source was opened last, so the home screen can offer it
+-- again. One entry per source: { path = "...", time = os.time() }.
+
+function Store.setLastRead(source_id, path)
+    local map = get("last_read")
+    map[source_id] = { path = path, time = os.time() }
+    put("last_read", map)
+end
+
+function Store.lastRead(source_id)
+    local entry = get("last_read")[source_id]
+    if type(entry) ~= "table" or type(entry.path) ~= "string" then return nil end
+    return entry
+end
+
 -- Download queue ----------------------------------------------------------------
 -- Titles, or single chapters, waiting to be downloaded to the library, oldest
 -- first. Entries: { id, source, item = { id, title, subtitle, thumb, adult },

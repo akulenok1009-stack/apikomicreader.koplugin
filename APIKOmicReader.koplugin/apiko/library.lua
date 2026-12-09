@@ -175,6 +175,17 @@ function Library.sortGroups(list, mode)
     end)
 end
 
+-- The chapters of a site's list that come after `number`, oldest first. Used
+-- to see what appeared since the last chapter on the device.
+function Library.newerThan(chapters, number)
+    local newer = {}
+    for __, c in ipairs(chapters) do
+        if c.number and c.number > number then table.insert(newer, c) end
+    end
+    table.sort(newer, function(a, b) return a.number < b.number end)
+    return newer
+end
+
 -- Sorts the chapters of a title (already in reading order, with status) in place.
 function Library.sortChapters(comics, mode)
     if mode == "order_desc" then

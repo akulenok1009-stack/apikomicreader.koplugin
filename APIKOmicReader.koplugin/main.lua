@@ -636,6 +636,11 @@ function ApiKomic:showHome(entry)
             { id = "library", label = _("Library"), icon = "library", count = count(visible(Comics.list(Paths.library(source.id)))) },
             { id = "history", label = _("History"), icon = "history", count = count(visible(Comics.list(Paths.history(source.id)))) },
         }
+        -- One tap back into the comic that was open last.
+        local last = Store.lastRead(source.id)
+        if last and lfs.attributes(last.path, "mode") == "file" then
+            table.insert(tiles, 1, { id = "continue", label = _("Continue reading"), icon = "recent" })
+        end
     end
     table.insert(tiles, { id = "settings", label = _("Settings"), icon = "settings" })
 
@@ -652,6 +657,13 @@ function ApiKomic:showHome(entry)
         on_tile = function(id)
             if id == "settings" then
                 self:navPush{ screen = "settings" }
+            elseif id == "continue" then
+                local last = Store.lastRead(source.id)
+                if last and lfs.attributes(last.path, "mode") == "file" then
+                    self:openComic(last.path)
+                else
+                    showMessage(_("Nothing to continue."))
+                end
             else
                 self:navPush{ screen = id, source = source }
             end
@@ -2267,6 +2279,9 @@ function ApiKomic:processQueue()
 end
 
 function ApiKomic:openComic(path)
+    -- Remembered for the "Continue reading" tile on the home screen.
+    local source_id = Comics.parseName(path:match("([^/]+)$") or "")
+    if source_id then pcall(Store.setLastRead, source_id, path) end
     -- Come back to this screen when the comic is closed.
     self:rememberPage()
     return_nav, return_ready = self.nav, false
@@ -2444,6 +2459,76 @@ function ApiKomic:hookEndOfChapter()
         if plugin:atEndOfChapter() then return true end
         return original(status_self, ...)
     end
+end
+
+-- New chapters -------------------------------------------------------------------
+
+-- Asks the source, for every title in the library, whether chapters appeared
+-- after the newest one on the device. Returns a list of
+-- { name, item, chapters } or nil and a message. Must run inside Trapper:wrap
+-- when called from a screen; it wraps itself here so callers stay simple.
+function ApiKomic:checkNewChapters(source)
+    local groups = Library.groups(source.id, visible(Comics.list(Paths.library(source.id))))
+    if #groups == 0 then return nil, _("The library is empty. Use \"Save to library\", or long-press a comic in History.") end
+
+    -- Only titles whose newest chapter remembers its address on the site can
+    -- be looked up again.
+    local plan = {}
+    for __, g in ipairs(groups) do
+        local newest = g.comics[#g.comics]
+        local meta = newest and Store.chapterMeta(Comics.key(source.id, newest.id))
+        if meta and meta.item_id and meta.number then
+            table.insert(plan, { group = g, meta = meta })
+        end
+    end
+    if #plan == 0 then
+        return nil, _("Chapters downloaded before this version don't remember their title on the site, so there is nothing to check. Download a chapter again to make it work.")
+    end
+
+    local results = {}
+    Trapper:wrap(function()
+        for i, p in ipairs(plan) do
+            local status = T(_("Checking %1 of %2: %3"), i, #plan, p.group.name)
+            if not Trapper:info(status) then break end
+            local item = { id = p.meta.item_id, title = p.group.name, adult = p.meta.adult or false }
+            local ok, chapters = pcall(source.getChapters, source, item, sourceOpts())
+            if ok and chapters then
+                local newer = Library.newerThan(chapters, p.meta.number)
+                if #newer > 0 then
+                    table.insert(results, { name = p.group.name, item = item, chapters = newer })
+                end
+            end
+        end
+        Trapper:clear()
+    end)
+    return results
+end
+
+function ApiKomic:showNewChapters(entry)
+    local source = entry.source
+    if not entry.results then
+        local results, err = self:checkNewChapters(source)
+        if not results then return self:navEmpty(err) end
+        if #results == 0 then return self:navEmpty(_("No new chapters.")) end
+        entry.results = results
+    end
+
+    local items = {}
+    for __, r in ipairs(entry.results) do
+        table.insert(items, {
+            text = r.name .. "\n" .. T(_("%1 new chapters"), #r.chapters),
+            callback = function()
+                local added = 0
+                for __, c in ipairs(r.chapters) do
+                    if Store.addToQueue(source.id, r.item, c) then added = added + 1 end
+                end
+                if added == 0 then return showMessage(_("Already in the download queue.")) end
+                showMessage(T(_("Added to the download queue (%1)."), added))
+                self:queueChanged()
+            end,
+        })
+    end
+    self:showMenu(entry, _("New chapters"), items)
 end
 
 function ApiKomic:onSuspend()
@@ -2715,6 +2800,13 @@ function ApiKomic:showSettings(entry)
             text = s.pin_hash and _("Parental controls PIN: on") or _("Parental controls PIN: off"),
             callback = function() self:pinSettings() end,
         },
+        {
+            text = _("Check for new chapters"),
+            callback = function()
+                if not source then return showMessage(_("No sources available")) end
+                self:navPush{ screen = "newchapters", source = source }
+            end,
+        },
     }
     if source then
         table.insert(items, {
@@ -2777,6 +2869,7 @@ ApiKomic.screens = {
     history = ApiKomic.showComics,
     settings = ApiKomic.showSettings,
     mysites = ApiKomic.showMySites,
+    newchapters = ApiKomic.showNewChapters,
 }
 
 return ApiKomic
