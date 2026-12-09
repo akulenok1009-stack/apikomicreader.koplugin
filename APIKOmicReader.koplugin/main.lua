@@ -552,7 +552,8 @@ function ApiKomic:showItems(entry, opts)
             on_tap = opts.on_tap,
             on_hold = opts.on_hold,
             on_back = #self.nav > 1 and function() self:navBack() end or nil,
-            banner = self:queueBanner(entry),
+            -- Downloads in progress matter more than a shortcut.
+            banner = self:queueBanner(entry) or opts.banner,
             footer_buttons = actions,
             close_callback = function() self:exit() end,
         }
@@ -1419,6 +1420,14 @@ function ApiKomic:showLibrary(entry)
 end
 
 -- The chapters of one title.
+-- The chapter to go on with: the first one not finished yet. `comics` must be
+-- in reading order.
+function ApiKomic:resumeItem(comics)
+    for __, c in ipairs(comics) do
+        if c.status ~= "read" then return c end
+    end
+end
+
 function ApiKomic:showSeries(entry)
     local source = entry.source
     local group
@@ -1426,16 +1435,22 @@ function ApiKomic:showSeries(entry)
         if g.key == entry.group_key then group = g break end
     end
     if not group then return self:navEmpty(_("No chapters left in this title.")) end
+    -- Picked before the sort below, which may put the newest chapter first.
+    local resume = self:resumeItem(group.comics)
     Library.sortChapters(group.comics, Settings.get().chapter_sort)
     -- Chapter names without the repeated title: "Title - Ch. 5" -> "Ch. 5".
     local prefix = Names.safe(group.name) .. " - "
+    local function shortTitle(c)
+        if c.title:sub(1, #prefix) == prefix and #c.title > #prefix then
+            return c.title:sub(#prefix + 1)
+        end
+        return c.title
+    end
     local items = {}
     for __, c in ipairs(group.comics) do
         local copy = {}
         for k, v in pairs(c) do copy[k] = v end
-        if c.title:sub(1, #prefix) == prefix and #c.title > #prefix then
-            copy.title = c.title:sub(#prefix + 1)
-        end
+        copy.title = shortTitle(c)
         table.insert(items, copy)
     end
     self:showItems(entry, {
@@ -1447,6 +1462,11 @@ function ApiKomic:showSeries(entry)
         subtitle = function(item) return statusText(item) .. " · " .. os.date("%Y-%m-%d %H:%M", item.mtime) end,
         on_tap = function(item) self:openComic(item.path) end,
         on_hold = function(item) self:comicActions(source, item, true) end,
+        -- One tap to where reading stopped, however long the list is.
+        banner = resume and {
+            text = T(_("Continue: %1"), shortTitle(resume)),
+            callback = function() self:openComic(resume.path) end,
+        } or nil,
     })
 end
 
@@ -2165,20 +2185,30 @@ end
 
 function ApiKomic:queueEntryActions(e, name)
     local dialog
+    local buttons = {}
+    -- A chapter that failed keeps its place in the queue; this clears the note
+    -- and starts the queue again from the top.
+    if e.error then
+        table.insert(buttons, {{ text = _("Retry"), callback = function()
+            UIManager:close(dialog)
+            Store.setQueueError(e.id, nil)
+            self:navRefresh()
+            self:runQueue()
+        end }})
+    end
+    table.insert(buttons, {{ text = _("Move to the top"), callback = function()
+        UIManager:close(dialog)
+        Store.queueToTop(e.id)
+        self:navRefresh()
+    end }})
+    table.insert(buttons, {{ text = _("Remove from the queue"), callback = function()
+        UIManager:close(dialog)
+        Store.removeFromQueue(e.id)
+        self:navRefresh()
+    end }})
     dialog = ButtonDialog:new{
         title = e.error and (name .. "\n" .. e.error) or name,
-        buttons = {
-            {{ text = _("Move to the top"), callback = function()
-                UIManager:close(dialog)
-                Store.queueToTop(e.id)
-                self:navRefresh()
-            end }},
-            {{ text = _("Remove from the queue"), callback = function()
-                UIManager:close(dialog)
-                Store.removeFromQueue(e.id)
-                self:navRefresh()
-            end }},
-        },
+        buttons = buttons,
     }
     UIManager:show(dialog)
 end

@@ -292,6 +292,8 @@ return {
     ["%1 new chapters"] = "Новых глав: %1",
     ["No new chapters."] = "Новых глав нет.",
     ["Nothing to continue."] = "Нечего продолжать.",
+    ["Continue: %1"] = "Продолжить: %1",
+    ["Retry"] = "Повторить",
     ["Chapters downloaded before this version don't remember their title on the site, so there is nothing to check. Download a chapter again to make it work."] =
         "Главы, скачанные до этого обновления, не помнят свой тайтл на сайте — проверить нечего. Скачайте главу заново, чтобы это заработало.",
 }
