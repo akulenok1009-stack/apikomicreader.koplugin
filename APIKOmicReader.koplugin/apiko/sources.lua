@@ -91,6 +91,17 @@ else
     logger.warn("APIKOmic: user sites unavailable", Sites)
 end
 
+-- Removes a source from the registry (used when the user deletes a site).
+function Sources.remove(id)
+    for i, source in ipairs(Sources.list) do
+        if source.id == id then
+            table.remove(Sources.list, i)
+            return true
+        end
+    end
+    return false
+end
+
 function Sources.get(id)
     for __, source in ipairs(Sources.list) do
         if source.id == id then return source end

@@ -2333,6 +2333,7 @@ function ApiKomic:showMySites(entry)
                     ok_text = _("Delete"),
                     ok_callback = function()
                         Sites.remove(cfg.id)
+                        Sources.remove(cfg.id)
                         self:navRefresh()
                     end,
                 })

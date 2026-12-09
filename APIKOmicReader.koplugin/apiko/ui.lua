@@ -62,13 +62,6 @@ function UI.gridCols(landscape)
     return landscape and cols.landscape or cols.portrait
 end
 
--- Rows shown at once in the cover grid.
-function UI.gridRows(landscape)
-    local l = level()
-    if landscape then return l == "xlarge" and 2 or 2 end
-    return l == "xlarge" and 3 or 3
-end
-
 function UI.choices()
     return {
         { id = "normal", text = _("Normal") },
