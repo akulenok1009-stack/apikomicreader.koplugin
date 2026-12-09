@@ -69,6 +69,11 @@ local FILE_NAMES = {
     { id = "native", text = _("As in the source") },
 }
 
+local QUICK_OPEN_MODES = {
+    { id = "read", text = _("Continue reading") },
+    { id = "list", text = _("Show the chapter list") },
+}
+
 local PLUGIN_LANGUAGES = {
     { id = "auto", text = _("Same as KOReader") },
     { id = "ru", text = _("Russian") },
@@ -767,7 +772,12 @@ function ApiKomic:runSearch(source, query, sort)
     end)
     if not items then return showMessage(more) end
     Store.addSearch(source.id, query, sort)
-    if #items == 0 then return showMessage(_("No results.")) end
+    if #items == 0 then
+        -- Keep the typed query: the search box comes back so it can be fixed
+        -- instead of retyped. The message is shown last, so it stays on top.
+        if self:topScreen() == "home" then self:showSearch(source) end
+        return showMessage(_("No results."))
+    end
     self:navPush{
         screen = "results",
         source = source,
@@ -808,6 +818,34 @@ local function subtitleOf(item)
     return item.subtitle
 end
 
+-- Chapters of this title that are already on the device (History or the
+-- Library), grouped and in reading order. Lets a tap go back to where reading
+-- stopped instead of stopping at the chapter list every time.
+local function localTitle(source, item)
+    local key = Library.key(source.id, item.title)
+    local comics = {}
+    -- Only this title's files go through Library.groups: it asks KOReader for
+    -- the reading progress of every comic it is given, which is slow on a
+    -- folder with hundreds of chapters.
+    for __, dir in ipairs({ Paths.library(source.id), Paths.history(source.id) }) do
+        for __, c in ipairs(visible(Comics.list(dir))) do
+            if Library.keyOf(source.id, c) == key then table.insert(comics, c) end
+        end
+    end
+    if #comics == 0 then return nil end
+    for __, g in ipairs(Library.groups(source.id, comics)) do
+        if g.key == key then return g end
+    end
+end
+
+-- "Goblin Slayer - Chapter 5" -> "Chapter 5": the screen title says the rest.
+local function shortName(title, comic)
+    local prefix = Names.safe(title) .. " - "
+    local name = comic.title
+    if name:sub(1, #prefix) == prefix and #name > #prefix then return name:sub(#prefix + 1) end
+    return name
+end
+
 function ApiKomic:showResults(entry)
     local state = entry.state
     local source = state.source
@@ -828,30 +866,68 @@ function ApiKomic:showResults(entry)
         load_more = load_more,
         fetch_thumb = function(item) return self:fetchThumb(source, item) end,
         subtitle = subtitleOf,
-        on_tap = function(item) self:showDetails(source, item) end,
+        -- A tap reads. Details (description, bookmark, queue) is a long-press:
+        -- it used to cost a screen and a network round trip on every tap.
+        on_tap = function(item) self:openItem(source, item) end,
         on_hold = function(item) self:resultActions(source, item) end,
     })
 end
 
 function ApiKomic:resultActions(source, item)
     local queued = Store.isQueued(source.id, item.id)
+    local bookmarked = Store.isBookmarked(source.id, item.id)
+    -- Declared before the callbacks so they close over it, not over a global.
     local dialog
+    local rows = {}
+    local resume
+    if not source.single_chapter then
+        local title = localTitle(source, item)
+        resume = title and self:resumeItem(title.comics)
+    end
+    if resume then
+        table.insert(rows, {{ text = T(_("Continue: %1"), shortName(item.title, resume)), callback = function()
+            UIManager:close(dialog)
+            self:openComic(resume.path)
+        end }})
+    end
+    table.insert(rows, {{
+        text = source.single_chapter and _("Read") or _("Chapters"),
+        callback = function()
+            UIManager:close(dialog)
+            -- "Chapters" means the list, whatever the tap on the item does.
+            if source.single_chapter then
+                self:openItem(source, item)
+            else
+                self:navPush{ screen = "chapters", source = source, item = item }
+            end
+        end,
+    }})
+    table.insert(rows, {{ text = _("Details"), callback = function()
+        UIManager:close(dialog)
+        self:showDetails(source, item)
+    end }})
+    table.insert(rows, {{ text = bookmarked and _("Remove bookmark") or _("Bookmark"), callback = function()
+        UIManager:close(dialog)
+        if bookmarked then
+            Store.removeBookmark(source.id, item.id)
+            showMessage(_("Bookmark removed."))
+        else
+            Store.addBookmark(source.id, item, item.subtitle)
+            showMessage(_("Bookmarked."))
+        end
+        if self:topScreen() == "bookmarks" then self:navRefresh() end
+    end }})
+    table.insert(rows, {{
+        text = queued and _("In the download queue") or _("Add to download queue"),
+        enabled = not queued,
+        callback = function()
+            UIManager:close(dialog)
+            self:enqueue(source, item)
+        end,
+    }})
     dialog = ButtonDialog:new{
         title = item.title,
-        buttons = {
-            {{ text = _("Details"), callback = function()
-                UIManager:close(dialog)
-                self:showDetails(source, item)
-            end }},
-            {{
-                text = queued and _("In the download queue") or _("Add to download queue"),
-                enabled = not queued,
-                callback = function()
-                    UIManager:close(dialog)
-                    self:enqueue(source, item)
-                end,
-            }},
-        },
+        buttons = rows,
     }
     UIManager:show(dialog)
 end
@@ -979,7 +1055,14 @@ function ApiKomic:showDetails(source, item)
             { text = _("Close"), callback = function() UIManager:close(viewer) end },
             {
                 text = source.single_chapter and _("Read") or _("Chapters"),
-                callback = closeThen(function() self:openItem(source, item) end),
+                callback = closeThen(function()
+                    -- "Chapters" means the list: the quick open is for a tap.
+                    if source.single_chapter then
+                        self:openItem(source, item)
+                    else
+                        self:navPush{ screen = "chapters", source = source, item = item }
+                    end
+                end),
             },
         }
         viewer = TextViewer:new{
@@ -1005,17 +1088,8 @@ function ApiKomic:showBookmarks(entry)
         items = items,
         fetch_thumb = function(item) return self:fetchThumb(source, item) end,
         subtitle = subtitleOf,
-        on_tap = function(item) self:showDetails(source, item) end,
-        on_hold = function(item)
-            UIManager:show(ConfirmBox:new{
-                text = T(_("Remove bookmark \"%1\"?"), item.title),
-                ok_text = _("Remove"),
-                ok_callback = function()
-                    Store.removeBookmark(source.id, item.id)
-                    self:navRefresh()
-                end,
-            })
-        end,
+        on_tap = function(item) self:openItem(source, item) end,
+        on_hold = function(item) self:resultActions(source, item) end,
     })
 end
 
@@ -1051,6 +1125,36 @@ local function chapterRange(ordered, from, to)
     return selected, use_numbers
 end
 
+-- The bulk downloads are rare next to "open chapter 12", and three rows of
+-- them hid the chapters on a 6" screen: they live behind one row now.
+function ApiKomic:bulkActions(source, item, chapters)
+    local dialog
+    local queued = Store.isQueued(source.id, item.id)
+    dialog = ButtonDialog:new{
+        title = item.title,
+        buttons = {
+            {{ text = _("Download all chapters"), callback = function()
+                UIManager:close(dialog)
+                self:confirmBulk(source, item, readingOrder(chapters))
+            end }},
+            {{ text = _("Download a range…"), callback = function()
+                UIManager:close(dialog)
+                self:askRange(source, item, chapters)
+            end }},
+            {{
+                text = queued and _("All chapters are in the download queue")
+                    or _("Add all chapters to the download queue"),
+                enabled = not queued,
+                callback = function()
+                    UIManager:close(dialog)
+                    self:enqueue(source, item)
+                end,
+            }},
+        },
+    }
+    UIManager:show(dialog)
+end
+
 function ApiKomic:showChapters(entry)
     local source, item = entry.source, entry.item
     if not entry.chapters then
@@ -1067,22 +1171,22 @@ function ApiKomic:showChapters(entry)
     local downloaded, saved = {}, {}
     for __, c in ipairs(Comics.list(Paths.history(source.id))) do downloaded[c.id] = true end
     for __, c in ipairs(Comics.list(Paths.library(source.id))) do saved[c.id] = true end
-    local items = {
-        {
-            text = _("Download all chapters"),
-            mandatory = T(_("%1 chapters"), #readingOrder(entry.chapters)),
-            callback = function() self:confirmBulk(source, item, readingOrder(entry.chapters)) end,
-        },
-        {
-            text = _("Download a range…"),
-            callback = function() self:askRange(source, item, entry.chapters) end,
-        },
-        {
-            text = Store.isQueued(source.id, item.id) and _("All chapters are in the download queue")
-                or _("Add all chapters to the download queue"),
-            callback = function() self:enqueue(source, item) end,
-        },
-    }
+    local items = {}
+    -- Where reading stopped, as the first row: no scrolling through 200 chapters.
+    local title = localTitle(source, item)
+    local resume = title and self:resumeItem(title.comics)
+    if resume then
+        table.insert(items, {
+            text = T(_("Continue: %1"), shortName(item.title, resume)),
+            mandatory = _("where you stopped"),
+            callback = function() self:openComic(resume.path) end,
+        })
+    end
+    table.insert(items, {
+        text = _("Download chapters…"),
+        mandatory = T(_("%1 chapters"), #readingOrder(entry.chapters)),
+        callback = function() self:bulkActions(source, item, entry.chapters) end,
+    })
     for __, chapter in ipairs(entry.chapters) do
         table.insert(items, {
             text = chapter.title,
@@ -1680,6 +1784,13 @@ end
 -- Single-chapter sources download right away; others open the chapter list.
 -- to_library: save into the library (and don't open it) instead of reading now.
 function ApiKomic:openItem(source, item, to_library)
+    -- Tap = read. When chapters of this title are already here, open the one
+    -- reading stopped at: no chapter list, and no network needed for it.
+    if not source.single_chapter and not to_library and Settings.get().quick_open ~= false then
+        local title = localTitle(source, item)
+        local resume = title and self:resumeItem(title.comics)
+        if resume then return self:openComic(resume.path) end
+    end
     NetworkMgr:runWhenOnline(function()
         if not source.single_chapter then
             return self:navPush{ screen = "chapters", source = source, item = item }
@@ -2541,7 +2652,12 @@ function ApiKomic:atEndOfChapter()
         self:openNextChapter(path, mode)
         return true
     end
-    return self:fetchNextChapter(file, mode)
+    if self:fetchNextChapter(file, mode) then return true end
+    -- Nothing more on the device and nothing to download (no Wi-Fi, or this
+    -- was the last chapter): say so, instead of KOReader's end-of-document
+    -- dialog, which offers to open some other file from the folder.
+    showMessage(_("End of the chapter. There is no next chapter on the device."))
+    return true
 end
 
 -- KOReader's ReaderStatus:onEndOfBook() shows "You've reached the end of the
@@ -2883,6 +2999,19 @@ function ApiKomic:showSettings(entry)
                     Settings.save()
                     self:navRefresh()
                 end)
+            end,
+        },
+        {
+            text = T(_("Tapping a title: %1"),
+                choiceText(QUICK_OPEN_MODES, s.quick_open ~= false and "read" or "list")),
+            callback = function()
+                local current = s.quick_open ~= false and "read" or "list"
+                self:pickChoice(_("When a title already has chapters on the device"),
+                    QUICK_OPEN_MODES, current, function(id)
+                        s.quick_open = id == "read"
+                        Settings.save()
+                        self:navRefresh()
+                    end)
             end,
         },
         {

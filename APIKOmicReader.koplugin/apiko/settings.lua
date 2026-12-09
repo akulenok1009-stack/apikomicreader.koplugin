@@ -30,6 +30,10 @@ local DEFAULTS = {
     -- What to do at the end of a downloaded chapter: "auto" opens the next
     -- chapter of the same title, "ask" offers it, "off" leaves it to KOReader.
     next_chapter = "auto",
+    -- Tapping a title goes straight into reading when some of its chapters are
+    -- already on the device, instead of stopping at the chapter list. Off: the
+    -- tap always opens the chapter list (long-press still has "Details").
+    quick_open = true,
     -- Interface size: "normal", "large" or "xlarge" (see apiko/ui.lua).
     ui_scale = "large",
     -- Plugin language: "auto" (follow KOReader), "ru" or "en".
@@ -66,6 +70,8 @@ function Settings.applyPaperwhite()
     s.parallel_downloads = 2
     s.data_saver = true
     s.cache_keep = 10
+    s.next_chapter = "auto"
+    s.quick_open = true
     s.language = s.language or "ru"
     Settings.save()
     return s
