@@ -9,7 +9,7 @@ local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
-local _ = require("gettext")
+local _ = require("apiko.i18n").T
 local T = require("ffi/util").template
 local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
@@ -25,9 +25,12 @@ local KoCollections = require("apiko.kocollections")
 local Library = require("apiko.library")
 local Paths = require("apiko.paths")
 local Settings = require("apiko.settings")
+local Sites = require("apiko.sites")
 local Sources = require("apiko.sources")
 local Store = require("apiko.store")
+local UI = require("apiko.ui")
 local ZipWriter = require("apiko.zipwriter")
+local I18n = require("apiko.i18n")
 
 local ApiKomic = WidgetContainer:extend{
     name = "apikomicreader",
@@ -50,6 +53,12 @@ local PANELS_MODES = {
     { id = "manga", text = _("Manga (right to left)") },
     { id = "comic", text = _("Comic (left to right)") },
     { id = "off", text = _("Leave Panels+ as it is") },
+}
+
+local PLUGIN_LANGUAGES = {
+    { id = "auto", text = _("Same as KOReader") },
+    { id = "ru", text = _("Russian") },
+    { id = "en", text = _("English") },
 }
 
 local function choiceText(choices, id)
@@ -474,6 +483,10 @@ function ApiKomic:showMenu(entry, title, item_table)
         is_borderless = true,
         is_popout = false,
         title_bar_fm_style = true,
+        -- Bigger rows on small screens: KOReader sizes list items from these.
+        items_per_page = UI.itemsPerPage(),
+        items_font_size = UI.menuFont(),
+        items_mandatory_font_size = UI.f(14),
         title_bar_left_icon = #self.nav > 1 and "chevron.left" or nil,
         onLeftButtonTap = function() self:navBack() end,
         close_callback = function()
@@ -2266,6 +2279,73 @@ function ApiKomic:setupPanelsPlus()
     end)
 end
 
+-- Sites the user adds ----------------------------------------------------------------
+
+function ApiKomic:addSite()
+    self:editText(_("Add a site"),
+        _("Paste the site's address (for example https://example.org). The plugin checks whether the site runs on Madara — the theme most online manga sites use — and saves it if it does."),
+        "", function(value)
+            if value == "" then return end
+            local cfg, err = busy(_("Checking the site…"), function()
+                return Sites.add(value)
+            end)
+            if not cfg then
+                showMessage(err)
+                return
+            end
+            local source = Sites.source(cfg)
+            if not source then
+                showMessage(_("The site was saved, but the plugin cannot read it yet."))
+                return
+            end
+            if not Sources.add(source) then
+                showMessage(_("A site with this address is already in the list."))
+                return
+            end
+            Settings.get().active_source = source.id
+            Settings.save()
+            self.nav = { { screen = "home" } }
+            self:navShow()
+            showMessage(T(_("Site added: %1"), source.name))
+        end)
+end
+
+function ApiKomic:showMySites(entry)
+    local items = {}
+    for __, cfg in ipairs(Sites.list()) do
+        local installed = Sources.get(cfg.id)
+        table.insert(items, {
+            text = cfg.name .. (installed and "" or "  (" .. _("needs a restart") .. ")"),
+            mandatory = cfg.base,
+            callback = function()
+                if not installed then
+                    showMessage(_("Restart KOReader to use this site."))
+                    return
+                end
+                Settings.get().active_source = cfg.id
+                Settings.save()
+                self.nav = { { screen = "home" } }
+                self:navShow()
+            end,
+            hold_callback = function()
+                UIManager:show(ConfirmBox:new{
+                    text = T(_("Delete the site \"%1\"? Downloaded comics stay on the device."), cfg.name),
+                    ok_text = _("Delete"),
+                    ok_callback = function()
+                        Sites.remove(cfg.id)
+                        self:navRefresh()
+                    end,
+                })
+            end,
+        })
+    end
+    table.insert(items, {
+        text = _("Add a site…"),
+        callback = function() self:addSite() end,
+    })
+    self:showMenu(entry, _("My sites"), items)
+end
+
 -- Settings -----------------------------------------------------------------------
 
 function ApiKomic:pickChoice(title, choices, current, on_pick)
@@ -2321,6 +2401,36 @@ function ApiKomic:showSettings(entry)
     local s = Settings.get()
     local source = activeSource()
     local items = {
+        {
+            text = T(_("Interface size: %1"), choiceText(UI.choices(), UI.current())),
+            callback = function()
+                self:pickChoice(_("Interface size"), UI.choices(), UI.current(), function(id)
+                    s.ui_scale = id
+                    Settings.save()
+                    self:navRefresh()
+                end)
+            end,
+        },
+        {
+            text = T(_("Plugin language: %1"), choiceText(PLUGIN_LANGUAGES, s.plugin_language or "auto")),
+            callback = function()
+                self:pickChoice(_("Plugin language"), PLUGIN_LANGUAGES, s.plugin_language or "auto", function(id)
+                    s.plugin_language = id
+                    Settings.save()
+                    I18n.reset()
+                    self:navRefresh()
+                    showMessage(_("Restart KOReader to translate every screen."))
+                end)
+            end,
+        },
+        {
+            text = _("Add a site…"),
+            callback = function() self:addSite() end,
+        },
+        {
+            text = _("My sites"),
+            callback = function() self:navPush{ screen = "mysites" } end,
+        },
         {
             text = T(_("View: %1"), choiceText(VIEW_MODES, s.view_mode)),
             callback = function()
@@ -2409,6 +2519,20 @@ function ApiKomic:showSettings(entry)
     -- Every row needs a callback: Menu closes itself on a tap, and only
     -- callbacks wrapped by wrapItems keep the plugin open.
     table.insert(items, {
+        text = _("Profile for a 6\" Kindle"),
+        callback = function()
+            UIManager:show(ConfirmBox:new{
+                text = _("Set up the plugin for a Paperwhite 3 and similar 6\" Kindles?\n\nLarge interface, 2 parallel downloads, smaller images, History of 10 comics."),
+                ok_text = _("Apply"),
+                ok_callback = function()
+                    Settings.applyPaperwhite()
+                    self:navRefresh()
+                    showMessage(_("Done."))
+                end,
+            })
+        end,
+    })
+    table.insert(items, {
         text = T(_("Version: %1"), Paths.version() or _("unknown")),
         callback = function()
             UIManager:show(TextViewer:new{
@@ -2433,6 +2557,7 @@ ApiKomic.screens = {
     queue = ApiKomic.showQueue,
     history = ApiKomic.showComics,
     settings = ApiKomic.showSettings,
+    mysites = ApiKomic.showMySites,
 }
 
 return ApiKomic

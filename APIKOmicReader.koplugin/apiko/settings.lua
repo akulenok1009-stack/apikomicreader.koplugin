@@ -3,27 +3,34 @@ local Settings = {}
 
 local KEY = "apikomicreader"
 
+-- Defaults are tuned for a 6" Kindle (Paperwhite 3 and similar): Russian
+-- chapters, a bigger interface, fewer parallel downloads and a shorter
+-- History, so the plugin stays comfortable on 512 MB of RAM.
 local DEFAULTS = {
     -- Id of the source in use; only one is active at a time.
     active_source = "mangadex",
     -- Whether adult sources and titles are shown, when no PIN is set. With a
     -- PIN, they are shown only after entering it (until the plugin is left).
     show_adult = false,
-    -- Language for chapters (sources that have translations), e.g. "en", "es".
-    language = "en",
+    -- Language for chapters (sources that have translations), e.g. "ru", "en".
+    language = "ru",
     -- Smaller page images where the source offers them.
     data_saver = true,
     -- How many comics each source's History keeps before deleting the oldest.
-    cache_keep = 20,
+    cache_keep = 10,
     -- "grid", "list_icons" or "list".
     view_mode = "grid",
     -- Order of the library (see Library.GROUP_SORTS) and of the chapters of a title.
     library_sort = "recent",
     chapter_sort = "order",
     -- Pages fetched at the same time while downloading a chapter (1 = one by one).
-    parallel_downloads = 3,
+    parallel_downloads = 2,
     -- What to set Panels+ to when one of our comics opens: "manga", "comic" or "off".
     panels_mode = "manga",
+    -- Interface size: "normal", "large" or "xlarge" (see apiko/ui.lua).
+    ui_scale = "large",
+    -- Plugin language: "auto" (follow KOReader), "ru" or "en".
+    plugin_language = "auto",
     -- pin_hash: set when a parental-controls PIN is configured.
 }
 
@@ -42,6 +49,20 @@ end
 function Settings.save()
     G_reader_settings:saveSetting(KEY, Settings.get())
     G_reader_settings:flush()
+end
+
+-- One tap for "make this comfortable on a Paperwhite 3": the settings that
+-- matter most for speed, memory and screen space.
+function Settings.applyPaperwhite()
+    local s = Settings.get()
+    s.ui_scale = "large"
+    s.view_mode = "grid"
+    s.parallel_downloads = 2
+    s.data_saver = true
+    s.cache_keep = 10
+    s.language = s.language or "ru"
+    Settings.save()
+    return s
 end
 
 return Settings

@@ -2,7 +2,7 @@
 -- chapters of one manga/comic appear together, and sorts them. The series of
 -- a chapter is recorded when it is downloaded (Store.setChapterMeta); older
 -- files, saved before that, are grouped by the part of their name before " - ".
-local _ = require("gettext")
+local _ = require("apiko.i18n").T
 
 local Comics = require("apiko.comics")
 local Store = require("apiko.store")

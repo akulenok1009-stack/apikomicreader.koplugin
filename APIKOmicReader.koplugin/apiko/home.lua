@@ -22,7 +22,8 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
-local _ = require("gettext")
+local UI = require("apiko.ui")
+local _ = require("apiko.i18n").T
 local T = require("ffi/util").template
 
 local Paths = require("apiko.paths")
@@ -94,7 +95,7 @@ function Home:icon(name, size)
     end
     return CenterContainer:new{
         dimen = Geom:new{ w = size, h = size },
-        TextWidget:new{ text = "•", face = Font:getFace("cfont", 24) },
+        TextWidget:new{ text = "•", face = Font:getFace("cfont", UI.f(24)) },
     }
 end
 
@@ -134,7 +135,7 @@ function Home:build()
     if (self.queue_count or 0) > 0 and self.on_queue then
         local queue_text = TextWidget:new{
             text = T(_("Queue: %1"), self.queue_count),
-            face = Font:getFace("cfont", 18),
+            face = Font:getFace("cfont", UI.f(18)),
         }
         local queue_h = queue_text:getSize().h + 2 * Size.padding.default
         queue_button = Tappable:new{
@@ -170,7 +171,7 @@ function Home:build()
                 dimen = Geom:new{ w = banner_w, h = banner_h },
                 TextWidget:new{
                     text = _("18+ shown · hold the logo to hide"),
-                    face = Font:getFace("cfont", 15),
+                    face = Font:getFace("cfont", UI.f(15)),
                     bold = true,
                     fgcolor = Blitbuffer.COLOR_WHITE,
                     max_width = banner_w - 2 * pad,
@@ -189,14 +190,14 @@ function Home:build()
     local logo = self:logo(logo_h)
     local title = TextWidget:new{
         text = self.title,
-        face = Font:getFace("tfont", 28),
+        face = Font:getFace("tfont", UI.f(28)),
         bold = true,
     }
 
     -- Source chip: "MangaDex ⌄".
     local chip
     if self.source_name then
-        local chip_text = TextWidget:new{ text = self.source_name, face = Font:getFace("cfont", 18) }
+        local chip_text = TextWidget:new{ text = self.source_name, face = Font:getFace("cfont", UI.f(18)) }
         local chip_h = chip_text:getSize().h + 2 * Size.padding.default
         chip = Tappable:new{
             on_tap = self.on_source,
@@ -217,7 +218,7 @@ function Home:build()
     else
         chip = TextWidget:new{
             text = _("No sources available"),
-            face = Font:getFace("cfont", 18),
+            face = Font:getFace("cfont", UI.f(18)),
             fgcolor = Blitbuffer.COLOR_DARK_GRAY,
         }
     end
@@ -243,7 +244,7 @@ function Home:build()
                     HorizontalSpan:new{ width = pad },
                     TextWidget:new{
                         text = self.source_name and T(_("Search %1…"), self.source_name) or _("Search"),
-                        face = Font:getFace("cfont", 20),
+                        face = Font:getFace("cfont", UI.f(20)),
                         fgcolor = Blitbuffer.COLOR_DARK_GRAY,
                         max_width = bar_inner_w - search_icon_size - 2 * pad,
                     },
@@ -314,12 +315,12 @@ function Home:tile(t, tile_w, tile_h, border)
         align = "center",
         self:icon(t.icon, icon_size),
         VerticalSpan:new{ width = Size.padding.default },
-        TextWidget:new{ text = t.label, face = Font:getFace("cfont", 17), max_width = text_w },
+        TextWidget:new{ text = t.label, face = Font:getFace("cfont", UI.f(17)), max_width = text_w },
     }
     if t.count then
         table.insert(content, TextWidget:new{
             text = t.count,
-            face = Font:getFace("cfont", 14),
+            face = Font:getFace("cfont", UI.f(14)),
             fgcolor = Blitbuffer.COLOR_DARK_GRAY,
             max_width = text_w,
         })

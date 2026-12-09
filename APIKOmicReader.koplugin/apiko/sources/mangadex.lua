@@ -1,6 +1,6 @@
 -- MangaDex (mangadex.org), through its public API (api.mangadex.org).
 -- Titles have chapters; each chapter is downloaded as its own CBZ.
-local _ = require("gettext")
+local _ = require("apiko.i18n").T
 local logger = require("logger")
 local T = require("ffi/util").template
 
@@ -122,7 +122,7 @@ end
 
 function MangaDex:search(query, page, sort, opts)
     opts = opts or {}
-    local lang = opts.language or "en"
+    local lang = opts.language or "ru"
     query = query:match("^%s*(.-)%s*$")
 
     -- A title id, or a link containing one: open it directly.
@@ -168,7 +168,7 @@ local function plainText(s)
 end
 
 function MangaDex:describe(item, opts)
-    local lang = (opts and opts.language) or "en"
+    local lang = (opts and opts.language) or "ru"
     if not item.detail then
         local full, err = self:fetchManga(item.id, lang)
         if not full then return item.title .. "\n\n" .. err end
@@ -223,7 +223,7 @@ end
 
 -- Chapters in the configured language, newest first.
 function MangaDex:getChapters(item, opts)
-    local lang = (opts and opts.language) or "en"
+    local lang = (opts and opts.language) or "ru"
     local chapters = {}
     local offset = 0
     while true do

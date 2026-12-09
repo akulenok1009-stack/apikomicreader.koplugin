@@ -25,7 +25,8 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local logger = require("logger")
-local _ = require("gettext")
+local UI = require("apiko.ui")
+local _ = require("apiko.i18n").T
 local T = require("ffi/util").template
 
 local Screen = Device.screen
@@ -108,7 +109,7 @@ function Cell:image(w, h)
     end
     return box(w, h, Blitbuffer.COLOR_LIGHT_GRAY, nil, TextWidget:new{
         text = data == false and "×" or "…",
-        face = Font:getFace("cfont", 22),
+        face = Font:getFace("cfont", UI.f(22)),
         fgcolor = Blitbuffer.COLOR_DARK_GRAY,
     }), w, h
 end
@@ -185,7 +186,7 @@ function Cell:build()
                 VerticalSpan:new{ width = pad },
                 TextBoxWidget:new{
                     text = self.item.title,
-                    face = Font:getFace("cfont", 15),
+                    face = Font:getFace("cfont", UI.f(15)),
                     bold = self:isPile(),
                     width = img_w,
                     height = text_h,
@@ -207,7 +208,7 @@ function Cell:build()
         align = "left",
         TextBoxWidget:new{
             text = self.item.title,
-            face = Font:getFace("cfont", 18),
+            face = Font:getFace("cfont", UI.f(18)),
             bold = self:isPile(),
             width = text_w,
             height = thumb_h - subtitle_h,
@@ -217,7 +218,7 @@ function Cell:build()
     if subtitle then
         table.insert(info, TextWidget:new{
             text = subtitle,
-            face = Font:getFace("cfont", 14),
+            face = Font:getFace("cfont", UI.f(14)),
             fgcolor = Blitbuffer.COLOR_DARK_GRAY,
             max_width = text_w,
         })
@@ -277,7 +278,7 @@ function Banner:init()
             dimen = Geom:new{ w = self.width, h = h },
             TextWidget:new{
                 text = self.text,
-                face = Font:getFace("cfont", 17),
+                face = Font:getFace("cfont", UI.f(17)),
                 max_width = self.width - 2 * Size.padding.large,
             },
         },
@@ -314,9 +315,9 @@ function Browser:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
     local landscape = self.width > self.height
     if self.mode == "grid" then
-        self.cols, self.rows = landscape and 4 or 3, landscape and 2 or 3
+        self.cols, self.rows = UI.gridCols(landscape), landscape and 2 or 3
     else
-        self.cols, self.rows = 1, landscape and 4 or 6
+        self.cols, self.rows = 1, landscape and 4 or 5
     end
     self.per_page = self.cols * self.rows
     self.page = math.min(math.max(self.start_page or 1, 1), self:pageCount())
@@ -354,7 +355,7 @@ function Browser:buildFooter()
     }
     local label = TextWidget:new{
         text = T(_("Page %1 of %2"), self.page, pages) .. (more and "+" or ""),
-        face = Font:getFace("cfont", 18),
+        face = Font:getFace("cfont", UI.f(18)),
     }
     local gap = HorizontalSpan:new{ width = Screen:scaleBySize(32) }
     local h = math.max(prev:getSize().h, label:getSize().h)

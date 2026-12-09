@@ -4,7 +4,7 @@ local json = require("json")
 local logger = require("logger")
 local socket = require("socket")
 local socketutil = require("socketutil")
-local _ = require("gettext")
+local _ = require("apiko.i18n").T
 local T = require("ffi/util").template
 
 local Http = {}

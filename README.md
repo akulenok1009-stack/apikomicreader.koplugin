@@ -6,8 +6,11 @@
 
 <p align="center">
   A <a href="https://koreader.rocks">KOReader</a> plugin for reading manga and comics straight from the internet.<br>
-  <a href="README_ES.md">Léelo en español</a>
+  <a href="README_ES.md">Léelo en español</a> · <a href="README_RU.md">Русская редакция (RU)</a>
 </p>
+
+> **This fork is the Russian edition** — Russian interface, a bigger UI for 6" screens, and sites you
+> can add yourself. See [README_RU.md](README_RU.md). The text below describes the original plugin.
 
 ---
 

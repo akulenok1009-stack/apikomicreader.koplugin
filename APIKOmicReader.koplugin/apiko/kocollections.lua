@@ -5,7 +5,7 @@
 local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
-local _ = require("gettext")
+local _ = require("apiko.i18n").T
 
 local KoCollections = {}
 
