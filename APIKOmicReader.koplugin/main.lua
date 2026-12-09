@@ -23,6 +23,7 @@ local Comics = require("apiko.comics")
 local Http = require("apiko.http")
 local KoCollections = require("apiko.kocollections")
 local Library = require("apiko.library")
+local Names = require("apiko.names")
 local Paths = require("apiko.paths")
 local Settings = require("apiko.settings")
 local Sites = require("apiko.sites")
@@ -133,11 +134,7 @@ local function formatWarning(source, chapter_title, names, count, total)
     return table.concat(lines, "\n")
 end
 
-local function safeName(s)
-    s = s:gsub("[%c/\\:%*%?\"<>|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
-    if #s > 80 then s = s:sub(1, 80) end
-    return s
-end
+
 
 local function showMessage(msg)
     UIManager:show(InfoMessage:new{ text = msg })
@@ -1391,7 +1388,7 @@ function ApiKomic:showSeries(entry)
     if not group then return self:navEmpty(_("No chapters left in this title.")) end
     Library.sortChapters(group.comics, Settings.get().chapter_sort)
     -- Chapter names without the repeated title: "Title - Ch. 5" -> "Ch. 5".
-    local prefix = safeName(group.name) .. " - "
+    local prefix = Names.safe(group.name) .. " - "
     local items = {}
     for __, c in ipairs(group.comics) do
         local copy = {}
@@ -1833,11 +1830,24 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         run.saved_unsupported = formats
     end
 
-    local title = safeName(chapter.file_title or chapter.title or item.title)
+    local title = Names.safe(chapter.file_title or chapter.title or item.title)
     local final = dir .. "/" .. Comics.fileName(source.id, chapter.id, item.adult or source.adult, title)
     local part = final .. ".part"
     local zip, zerr = ZipWriter.open(part)
-    if not zip then return nil, T(_("Cannot write file: %1"), zerr) end
+    if not zip then
+        -- Some file systems refuse Cyrillic (or other non-ASCII) names with
+        -- "Invalid argument"; try the same name in Latin letters once.
+        local latin = Names.ascii(title)
+        if latin ~= title then
+            final = dir .. "/" .. Comics.fileName(source.id, chapter.id, item.adult or source.adult, latin)
+            part = final .. ".part"
+            zip, zerr = ZipWriter.open(part)
+        end
+    end
+    if not zip then
+        logger.warn("APIKOmic: cannot write", part, zerr)
+        return nil, T(_("Cannot write file: %1"), zerr)
+    end
 
     local complete, derr = self:fetchPages(source, pages, zip, status)
     if not complete then
