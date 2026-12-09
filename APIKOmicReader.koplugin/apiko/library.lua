@@ -186,6 +186,24 @@ function Library.newerThan(chapters, number)
     return newer
 end
 
+-- The next `count` chapters to download while reading: those after `number`
+-- that are not on the device yet, nearest first. `have` is a Comics.index()
+-- of the folder the reader is using, so a chapter that is already there (in
+-- History or in the library) is never fetched twice.
+function Library.ahead(source_id, chapters, number, have, count)
+    local ahead = {}
+    if not count or count <= 0 then return ahead end
+    for __, c in ipairs(chapters) do
+        if c.number and c.number > number and not have[source_id .. "_" .. tostring(c.id)] then
+            table.insert(ahead, c)
+        end
+    end
+    table.sort(ahead, function(a, b) return a.number < b.number end)
+    -- Trimming from the end keeps this linear in the number of chapters.
+    while #ahead > count do table.remove(ahead) end
+    return ahead
+end
+
 -- Sorts the chapters of a title (already in reading order, with status) in place.
 function Library.sortChapters(comics, mode)
     if mode == "order_desc" then

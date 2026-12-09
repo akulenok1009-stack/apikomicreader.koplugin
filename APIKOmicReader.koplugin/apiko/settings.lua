@@ -30,6 +30,10 @@ local DEFAULTS = {
     -- What to do at the end of a downloaded chapter: "auto" opens the next
     -- chapter of the same title, "ask" offers it, "off" leaves it to KOReader.
     next_chapter = "auto",
+    -- How many chapters after the current one to keep downloaded (0-3). They go
+    -- into the folder the user reads from, so the end of a chapter needs no
+    -- network; the chapter list also has a one-tap "download ahead" row.
+    prefetch = 2,
     -- Tapping a title goes straight into reading when some of its chapters are
     -- already on the device, instead of stopping at the chapter list. Off: the
     -- tap always opens the chapter list (long-press still has "Details").

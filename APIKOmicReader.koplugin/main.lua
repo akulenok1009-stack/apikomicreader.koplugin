@@ -45,6 +45,10 @@ local return_nav = nil       -- screens to restore after closing a comic opened 
 local return_ready = false   -- that comic was closed: restore return_nav in the file manager
 local queue_running = false   -- the download queue is being processed
 local opening_next = false    -- the next chapter is being opened at the end of one
+local prefetching = false     -- the next chapters are being downloaded while reading
+local prefetch_cancel = false -- stop that download (the comic was closed)
+local prefetch_wanted = nil   -- file whose next chapter the reader is waiting for
+local chapter_cache = {}      -- "<source>_<title>" -> chapters, for this session only
 
 local VIEW_MODES = {
     { id = "grid", text = _("Grid with covers") },
@@ -77,6 +81,13 @@ local QUICK_OPEN_MODES = {
 local PAGE_SPEED_MODES = {
     { id = "normal", text = _("Normal (KOReader's defaults)") },
     { id = "fast", text = _("Keep more pages ready") },
+}
+
+local PREFETCH_MODES = {
+    { id = 0, text = _("Nothing") },
+    { id = 1, text = _("1 chapter") },
+    { id = 2, text = _("2 chapters") },
+    { id = 3, text = _("3 chapters") },
 }
 
 local PLUGIN_LANGUAGES = {
@@ -215,6 +226,22 @@ local function whileAwake(fn)
     awakeStop()
     if not ok then error(a, 0) end
     return a, b
+end
+
+-- Hands the event loop a turn without putting anything on the screen. A
+-- download started while reading must not cover the page with a progress
+-- dialog, but it still has to let taps and page turns through: without this
+-- the fetch loop would hold the whole interface until the chapter is done.
+-- Needs a coroutine (Trapper:wrap); called outside one there is nothing to
+-- yield to, and the caller keeps its old, blocking behaviour.
+local function quietPause()
+    local co = coroutine.running()
+    if not co then return true end
+    UIManager:scheduleIn(0.05, function()
+        if coroutine.status(co) == "suspended" then pcall(coroutine.resume, co, true) end
+    end)
+    coroutine.yield()
+    return true
 end
 
 local PARALLEL_CHOICES = {
@@ -861,6 +888,26 @@ local function shortName(title, comic)
     return name
 end
 
+-- The chapter list of a title, remembered for the next few screens of the
+-- same session. The plugin's own list screen fills it; downloading the next
+-- chapters then needs no second request just to learn what follows.
+-- Only two titles are kept: on a Paperwhite a few hundred chapters per title
+-- is a lot of memory for something that is only a shortcut.
+local function rememberChapters(key, chapters)
+    if not key or not chapters or #chapters == 0 then return end
+    for i = #chapter_cache, 1, -1 do
+        if chapter_cache[i].key == key then table.remove(chapter_cache, i) end
+    end
+    table.insert(chapter_cache, { key = key, chapters = chapters })
+    while #chapter_cache > 2 do table.remove(chapter_cache, 1) end
+end
+
+local function cachedChapters(key)
+    for i = #chapter_cache, 1, -1 do
+        if chapter_cache[i].key == key then return chapter_cache[i].chapters end
+    end
+end
+
 -- The highest chapter number among the downloaded chapters, or nil when the
 -- title's files carry no numbers at all.
 local function newestNumber(comics)
@@ -1193,6 +1240,8 @@ function ApiKomic:showChapters(entry)
         end
         entry.chapters = chapters
     end
+    -- Kept for the next chapters downloaded while reading: no second request.
+    rememberChapters(Comics.key(source.id, item.id), entry.chapters)
     local downloaded, saved = {}, {}
     for __, c in ipairs(Comics.list(Paths.history(source.id))) do downloaded[c.id] = true end
     for __, c in ipairs(Comics.list(Paths.library(source.id))) do saved[c.id] = true end
@@ -1246,6 +1295,14 @@ function ApiKomic:showChapters(entry)
         text = _("Download chapters…"),
         mandatory = T(_("%1 chapters"), #readingOrder(entry.chapters)),
         callback = function() self:bulkActions(source, item, entry.chapters) end,
+    })
+    -- The same as what happens by itself while reading, but now and with a
+    -- progress dialog: for a trip, or with the setting turned off.
+    table.insert(items, {
+        text = T(_("Download ahead: %1 chapters"),
+            math.max(1, tonumber(Settings.get().prefetch) or 0)),
+        mandatory = _("read on without Wi-Fi"),
+        callback = function() self:downloadAhead(source, item, entry.chapters) end,
     })
     for __, chapter in ipairs(entry.chapters) do
         table.insert(items, {
@@ -2087,11 +2144,15 @@ end
 -- Downloads all pages into zip, in order. Several pages are fetched at once,
 -- each by its own subprocess (a blocking socket call would freeze the screen
 -- otherwise). Returns true, or nil and an error (no error when cancelled).
-function ApiKomic:fetchPages(source, pages, zip, status)
+-- With `run.quiet` there is no dialog: the download waits in the event loop
+-- instead, for the chapters fetched while a comic is open.
+function ApiKomic:fetchPages(source, pages, zip, status, run)
     local total = #pages
+    local quiet = run and run.quiet
     local parallel = math.min(8, math.max(1, tonumber(Settings.get().parallel_downloads) or 3))
 
     local function progress(n)
+        if quiet then return quietPause() end
         return Trapper:info(status .. T(_("Downloading page %1 of %2…\n\nTap to cancel."), math.min(n, total), total))
     end
 
@@ -2230,7 +2291,9 @@ function ApiKomic:fetchPages(source, pages, zip, status)
             end
             last_info = os.time()
         else
-            ffiUtil.usleep(40000)
+            -- A quiet download waits in the event loop instead of sleeping,
+            -- so the pages under the reader stay responsive.
+            if quiet then quietPause() else ffiUtil.usleep(40000) end
             -- Now and then let a tap through, to cancel.
             if os.time() - last_info >= 2 then
                 last_info = os.time()
@@ -2253,13 +2316,20 @@ end
 --   run.bulk              several chapters: ask about unsupported formats once
 --   run.unsupported       the answer so far (nil = not asked yet)
 --   run.saved_unsupported set to the format names when such a chapter was saved
+--   run.quiet             no dialog at all: for the chapters downloaded while
+--                         a comic is open (see prefetch), where nothing may
+--                         cover the page and nothing can be answered
 function ApiKomic:fetchChapter(source, item, chapter, dir, status, run)
     return whileAwake(function() return self:fetchChapterNow(source, item, chapter, dir, status, run) end)
 end
 
 function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
     run = run or {}
-    if not Trapper:info(status .. _("Fetching page list…")) then return nil end
+    if run.quiet then
+        quietPause()
+    elseif not Trapper:info(status .. _("Fetching page list…")) then
+        return nil
+    end
     local ok, pages, err = pcall(source.getPages, source, chapter, sourceOpts())
     if not ok then pages, err = nil, tostring(pages) end
     if not pages or #pages == 0 then return nil, err or _("No pages found.") end
@@ -2271,10 +2341,16 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         formats = table.concat(names, "/")
         local allow = chapter.allow_unsupported or run.unsupported
         if allow == nil then
-            local text = formatWarning(source, chapter.title, names, count, #pages)
-            if run.bulk then text = text .. "\n\n" .. _("Your answer applies to the rest of this download.") end
-            allow = Trapper:confirm(text, run.bulk and _("Skip") or _("Cancel"), _("Download anyway"))
-            if run.bulk then run.unsupported = allow end
+            if run.quiet then
+                -- Nobody is there to answer a question during reading: skip
+                -- this chapter rather than put a dialog over the page.
+                allow = false
+            else
+                local text = formatWarning(source, chapter.title, names, count, #pages)
+                if run.bulk then text = text .. "\n\n" .. _("Your answer applies to the rest of this download.") end
+                allow = Trapper:confirm(text, run.bulk and _("Skip") or _("Cancel"), _("Download anyway"))
+                if run.bulk then run.unsupported = allow end
+            end
         end
         if not allow then
             -- In a bulk download a skipped chapter is reported, not a cancel.
@@ -2306,7 +2382,7 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         return nil, T(_("Cannot write file: %1"), zerr)
     end
 
-    local complete, derr = self:fetchPages(source, pages, zip, status)
+    local complete, derr = self:fetchPages(source, pages, zip, status, run)
     if not complete then
         zip:abort()
         os.remove(part)
@@ -2461,6 +2537,54 @@ function ApiKomic:downloadChapters(source, item, chapters)
             end
             showMessage(table.concat(lines, "\n"))
             if self:topScreen() == "chapters" then self:navRefresh() end
+        end)
+    end)
+end
+
+-- The manual version of the prefetch: the chapters after the newest one on the
+-- device, downloaded into the folder that chapter is in, with the usual
+-- progress dialog. For a trip, or when the automatic download is turned off.
+function ApiKomic:downloadAhead(source, item, chapters)
+    local title = localTitle(source, item)
+    local newest = title and newestNumber(title.comics)
+    if not newest then return showMessage(_("Download a chapter first: there is nothing to go on from.")) end
+    local have = Comics.index(Paths.history(source.id))
+    for key, path in pairs(Comics.index(Paths.library(source.id))) do have[key] = path end
+    local count = math.max(1, tonumber(Settings.get().prefetch) or 0)
+    local ahead = Library.ahead(source.id, chapters, newest, have, count)
+    if #ahead == 0 then return showMessage(_("The next chapters are already on the device.")) end
+    -- Where the newest chapter lives: that is the folder being read from, and
+    -- the next chapter has to land next to it.
+    local dir = (title.comics[#title.comics].path:match("^(.*)/[^/]+$")) or Paths.history(source.id)
+    NetworkMgr:runWhenOnline(function()
+        Trapper:wrap(function()
+            local got, failed = 0, 0
+            -- One run table for the whole download: the question about
+            -- unsupported images is asked once, not for every chapter.
+            local run = { bulk = true }
+            awakeStart()
+            local ok, err = pcall(function()
+                for n, chapter in ipairs(ahead) do
+                    local status = T(_("Chapter %1 of %2: %3\n"), n, #ahead, chapter.title)
+                    if self:fetchChapter(source, item, chapter, dir, status, run) then
+                        got = got + 1
+                    else
+                        failed = failed + 1
+                    end
+                end
+            end)
+            awakeStop()
+            Trapper:clear()
+            if not ok then
+                logger.err("APIKOmic: download ahead failed:", err)
+                return showMessage(tostring(err))
+            end
+            if self:topScreen() == "chapters" then self:navRefresh() end
+            if failed == 0 then
+                showMessage(T(_("%1 chapters ready: the end of this one needs no network."), got))
+            else
+                showMessage(T(_("Downloaded: %1. Failed: %2."), got, failed))
+            end
         end)
     end)
 end
@@ -2747,11 +2871,20 @@ function ApiKomic:onReaderReady()
     self:setupPanelsPlus()
     self:hookEndOfChapter()
     opening_next = false
+    -- Whatever was being fetched belonged to the previous chapter.
+    prefetch_cancel = true
+    prefetch_wanted = nil
+    -- Downloading the next chapters starts a few seconds in, so that opening
+    -- the comic is never held up by it.
+    if (tonumber(Settings.get().prefetch) or 0) > 0 then self:schedulePrefetch(file) end
 end
 
 function ApiKomic:onCloseDocument()
     local file = self.ui.document and self.ui.document.file
     if Paths.isOurs(file) then
+        -- Stop downloading chapters for a comic that is no longer open.
+        prefetch_cancel = true
+        prefetch_wanted = nil
         Comics.forget(file)
         if return_nav then return_ready = true end
     end
@@ -2852,6 +2985,102 @@ function ApiKomic:fetchNextChapter(file, mode)
     return true
 end
 
+-- Starts the download of the next chapters once the comic has settled: right
+-- after it opens the reader is still busy with the first pages.
+function ApiKomic:schedulePrefetch(file, delay, attempt)
+    local plugin = self
+    UIManager:scheduleIn(delay or 6, function()
+        -- Still the same comic on the screen?
+        if plugin.ui and plugin.ui.document and plugin.ui.document.file == file then
+            plugin:prefetch(file, attempt)
+        end
+    end)
+end
+
+-- Downloads the next chapters while the current one is being read, so that
+-- the end of a chapter finds them already on the device: no Wi-Fi, no waiting.
+-- It runs without a dialog (quietPause keeps the interface alive under it) and
+-- stops as soon as the comic is closed or suspended, or when the reader wants
+-- the next chapter right now.
+function ApiKomic:prefetch(file, attempt)
+    local count = tonumber(Settings.get().prefetch) or 0
+    if count <= 0 or queue_running then return end
+    if prefetching then
+        -- The chapters of the previous one are still coming in (that happens
+        -- when the reader moves on quickly). Try again in a while instead of
+        -- dropping this chapter altogether.
+        if (attempt or 0) < 3 then self:schedulePrefetch(file, 10, (attempt or 0) + 1) end
+        return
+    end
+    if not NetworkMgr:isOnline() then return end
+    local source_id, id = Comics.parseName(file:match("([^/]+)$") or "")
+    if not source_id then return end
+    local source = Sources.get(source_id)
+    local meta = Store.chapterMeta(Comics.key(source_id, id))
+    if not source or not meta or not meta.item_id or not meta.number then return end
+    local dir = file:match("^(.*)/[^/]+$")
+    if not dir then return end
+
+    local item = { id = meta.item_id, title = meta.series or "",
+        adult = meta.adult or source.adult or false }
+    local key = Comics.key(source.id, item.id)
+    local plugin = self
+    prefetching, prefetch_cancel = true, false
+    Trapper:wrap(function()
+        -- The download yields at every page, so this hold lasts until the
+        -- whole thing is done: no standby in the middle of a chapter.
+        awakeStart()
+        local ok, done = pcall(function()
+            local chapters = cachedChapters(key)
+            if not chapters then
+                chapters = source:getChapters(item, sourceOpts())
+                if chapters then rememberChapters(key, chapters) end
+            end
+            if not chapters or prefetch_cancel then return 0 end
+            -- The folder the open file is in: History stays History, the
+            -- library stays the library.
+            local ahead = Library.ahead(source.id, chapters, meta.number, Comics.index(dir), count)
+            local got = 0
+            for __, chapter in ipairs(ahead) do
+                if prefetch_cancel then break end
+                -- The status text is unused in quiet mode; nothing is shown.
+                if plugin:fetchChapter(source, item, chapter, dir, "", { quiet = true }) then
+                    got = got + 1
+                end
+            end
+            return got
+        end)
+        awakeStop()
+        prefetching = false
+        if not ok then
+            logger.warn("APIKOmic: prefetch failed:", done)
+            done = 0
+        end
+        if done > 0 and not prefetch_cancel then
+            -- A notification, not a dialog: it goes away by itself and does
+            -- not need a tap in the middle of a page.
+            pcall(function()
+                local Notification = require("ui/widget/notification")
+                UIManager:show(Notification:new{
+                    text = T(_("%1 chapters ready to read next."), done),
+                })
+            end)
+        end
+        -- The reader reached the end of the chapter while this was running and
+        -- is waiting for exactly the file that was being downloaded.
+        local wanted = prefetch_wanted
+        prefetch_wanted = nil
+        if wanted and wanted.file == file then
+            local next_path = plugin:nextChapter(file)
+            if next_path then
+                plugin:openNextChapter(next_path, wanted.mode or "auto")
+            elseif not plugin:fetchNextChapter(file, wanted.mode or "auto") then
+                showMessage(_("End of the chapter. There is no next chapter on the device."))
+            end
+        end
+    end)
+end
+
 -- End of a chapter: go on to the next one instead of showing KOReader's own
 -- end-of-document dialog, which picks files by name and would land on a
 -- random chapter of the folder. Returns false to let KOReader do its thing.
@@ -2863,6 +3092,14 @@ function ApiKomic:atEndOfChapter()
     local path = self:nextChapter(file)
     if path then
         self:openNextChapter(path, mode)
+        return true
+    end
+    if prefetching then
+        -- That very chapter is being downloaded right now: wait for it rather
+        -- than start a second download of the same file, which would write
+        -- over its own temporary file.
+        prefetch_wanted = { file = file, mode = mode }
+        showMessage(_("Getting the next chapter ready…"))
         return true
     end
     if self:fetchNextChapter(file, mode) then return true end
@@ -2961,6 +3198,8 @@ function ApiKomic:showNewChapters(entry)
 end
 
 function ApiKomic:onSuspend()
+    -- The reader is going to sleep: stop fetching chapters in the background.
+    prefetch_cancel = true
     if Settings.get().pin_hash and adult_unlocked then
         adult_unlocked = false
         -- Don't leave adult content on screen.
@@ -3264,6 +3503,19 @@ function ApiKomic:showSettings(entry)
                     Settings.save()
                     self:navRefresh()
                 end)
+            end,
+        },
+        {
+            text = T(_("Download ahead while reading: %1"),
+                choiceText(PREFETCH_MODES, tonumber(s.prefetch) or 0)),
+            mandatory = _("ready at the end of a chapter, no Wi-Fi needed"),
+            callback = function()
+                self:pickChoice(_("How many chapters to download while reading"),
+                    PREFETCH_MODES, tonumber(s.prefetch) or 0, function(id)
+                        s.prefetch = id
+                        Settings.save()
+                        self:navRefresh()
+                    end)
             end,
         },
         {
