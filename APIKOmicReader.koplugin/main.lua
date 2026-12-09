@@ -1274,6 +1274,14 @@ function ApiKomic:showChapters(entry)
                                 self:enqueue(source, item, chapter)
                             end,
                         }},
+                        {{ text = _("Mark as read"), callback = function()
+                            UIManager:close(dialog)
+                            self:markChapter(source, chapter, true)
+                        end }},
+                        {{ text = _("Mark as unread"), callback = function()
+                            UIManager:close(dialog)
+                            self:markChapter(source, chapter, false)
+                        end }},
                     },
                 }
                 UIManager:show(dialog)
@@ -1283,20 +1291,39 @@ function ApiKomic:showChapters(entry)
     self:showMenu(entry, item.title, items)
 end
 
+-- KOReader calls a chapter read at 97% or when it marks the file finished; this
+-- is the manual override, for a chapter that was flipped through or one that
+-- should be read again. Everything else reads the same sidecar, so progress,
+-- "Continue reading" and "Delete read chapters" all follow.
+function ApiKomic:markChapter(source, chapter, read)
+    local key = Comics.key(source.id, chapter.id)
+    local path = Comics.find(Paths.library(source.id), key) or Comics.find(Paths.history(source.id), key)
+    if not path then return showMessage(_("Download this chapter first: there is nothing to mark yet.")) end
+    local ok, err = Comics.markRead(path, read)
+    if not ok then return showMessage(T(_("Could not save the reading state: %1"), err)) end
+    showMessage(read and _("Marked as read.") or _("Marked as unread."))
+    self:navRefresh()
+end
+
 -- History and library ------------------------------------------------------------
 
 function ApiKomic:showComics(entry)
     local source = entry.source
     local library = entry.screen == "library"
     local items = visible(Comics.list(library and Paths.library(source.id) or Paths.history(source.id)))
+    items = self:applyFilter(entry, items)
+    if not items then return end
     if #items == 0 then
         return self:navEmpty(library
             and _("The library is empty. Use \"Save to library\", or long-press a comic in History.")
             or _("No downloaded comics yet."))
     end
+    local title = T(library and _("Library: %1") or _("History: %1"), source.name)
+    if entry.filter then title = title .. " · " .. entry.filter end
     self:showItems(entry, {
-        title = T(library and _("Library: %1") or _("History: %1"), source.name),
+        title = title,
         items = items,
+        actions = { self:filterAction() },
         -- The cover is the CBZ's first page: works offline.
         fetch_thumb = function(item) return ZipWriter.readFirstEntry(item.path) end,
         subtitle = function(item) return os.date("%Y-%m-%d %H:%M", item.mtime) end,
@@ -1481,6 +1508,56 @@ function ApiKomic:deleteReadChapters(comics, message)
     })
 end
 
+-- What the downloads take, and the two ways to get space back without hunting
+-- for individual chapters. The library is never trimmed on its own, so on a
+-- 4 GB Kindle this is where the space is.
+function ApiKomic:showStorage(entry)
+    local source = entry.source
+    local history = visible(Comics.list(Paths.history(source.id)))
+    local library = visible(Comics.list(Paths.library(source.id)))
+    local thumbs_count = Thumbs.stats()
+    local items = {
+        {
+            text = T(_("History: %1 comics"), #history),
+            mandatory = Comics.sizeText(history),
+            callback = function()
+                if #history == 0 then return showMessage(_("History is empty.")) end
+                local size = Comics.sizeText(history)
+                UIManager:show(ConfirmBox:new{
+                    text = T(_("Delete all %1 comics from History? That frees about %2. Chapters saved in the library stay."),
+                        #history, size),
+                    ok_text = _("Delete"),
+                    ok_callback = function()
+                        for __, c in ipairs(history) do Comics.delete(c.path) end
+                        showMessage(T(_("Deleted: %1 chapters, %2 freed."), #history, size))
+                        self:navRefresh()
+                    end,
+                })
+            end,
+        },
+        {
+            text = T(_("Library: %1 comics"), #library),
+            mandatory = Comics.sizeText(library),
+            callback = function()
+                if #library == 0 then return showMessage(_("The library is empty.")) end
+                self:deleteReadChapters(readChapters(library), function(n, size)
+                    return T(_("Delete the %1 read chapters from the library? That frees about %2."), n, size)
+                end)
+            end,
+        },
+        {
+            text = T(_("Cover cache: %1 covers"), thumbs_count),
+            mandatory = Thumbs.sizeText(),
+            callback = function()
+                Thumbs.clear()
+                showMessage(_("Cover cache cleared."))
+                self:navRefresh()
+            end,
+        },
+    }
+    self:showMenu(entry, _("On the device"), items)
+end
+
 -- Sort button (a footer button in the grid/cover views, the first row in the simple list).
 function ApiKomic:sortAction(kind)
     local s = Settings.get()
@@ -1492,6 +1569,54 @@ function ApiKomic:sortAction(kind)
         long_text = T(_("Sort: %1"), choiceText(choices, current)),
         callback = function() self:pickSort(kind) end,
     }
+end
+
+-- Part of a name, compared the way file names are cleaned: case and the
+-- characters a file system refuses don't have to match.
+local function nameMatches(item, needle)
+    return Names.safe(item.name or item.title or ""):lower():find(needle, 1, true) ~= nil
+end
+
+-- Finds a title by part of its name. With a few hundred titles in the library,
+-- scrolling the grid to one of them is the slow way. The button itself stays
+-- short (it sits in a footer next to Sort); the current filter is in the
+-- screen title.
+function ApiKomic:filterAction()
+    local entry = self.nav[#self.nav]
+    local current = entry and entry.filter
+    return {
+        text = _("Find…"),
+        long_text = current and T(_("Find: %1"), current) or _("Find…"),
+        callback = function()
+            self:editText(_("Find by name"),
+                _("Part of a title's name. Clear the field to show everything."),
+                current or "", function(v)
+                    local e = self.nav[#self.nav]
+                    if not e then return end
+                    e.filter = v ~= "" and Names.safe(v):lower() or nil
+                    if self.view then self.view.page = 1 end
+                    self:navRefresh()
+                end)
+        end,
+    }
+end
+
+-- Narrows a list of items (titles, collections or comics) to the filter, and
+-- drops the filter when it matches nothing so the screen is never a dead end.
+function ApiKomic:applyFilter(entry, items)
+    local filter = entry.filter
+    if not filter then return items end
+    local found = {}
+    for __, it in ipairs(items) do
+        if nameMatches(it, filter) then table.insert(found, it) end
+    end
+    if #found == 0 then
+        entry.filter = nil
+        showMessage(T(_("Nothing found for \"%1\"."), filter))
+        UIManager:nextTick(function() self:navRefresh() end)
+        return nil
+    end
+    return found
 end
 
 function ApiKomic:pickSort(kind)
@@ -1567,10 +1692,18 @@ function ApiKomic:showLibrary(entry)
         end
     end
 
+    items = self:applyFilter(entry, items)
+    if not items then return end
+
+    local title = collection and T(_("Collection: %1"), collection.name)
+        or T(_("Library: %1"), source.name)
+    -- The footer button cannot show it, and a filtered library must not look
+    -- like a library that lost half its titles.
+    if entry.filter then title = title .. " · " .. entry.filter end
     self:showItems(entry, {
-        title = collection and T(_("Collection: %1"), collection.name) or T(_("Library: %1"), source.name),
+        title = title,
         items = items,
-        actions = { self:sortAction("library") },
+        actions = { self:sortAction("library"), self:filterAction() },
         fetch_thumb = function(item) return item.path and ZipWriter.readFirstEntry(item.path) or nil end,
         badges = libraryBadges,
         subtitle = function(item)
@@ -1821,6 +1954,26 @@ function ApiKomic:comicActions(source, item, in_library, collection_id)
             }})
         end
     end
+    table.insert(rows, {{
+        text = _("Mark as read"),
+        callback = function()
+            UIManager:close(dialog)
+            local ok, err = Comics.markRead(item.path, true)
+            if not ok then return showMessage(T(_("Could not save the reading state: %1"), err)) end
+            showMessage(_("Marked as read."))
+            self:navRefresh()
+        end,
+    }})
+    table.insert(rows, {{
+        text = _("Mark as unread"),
+        callback = function()
+            UIManager:close(dialog)
+            local ok, err = Comics.markRead(item.path, false)
+            if not ok then return showMessage(T(_("Could not save the reading state: %1"), err)) end
+            showMessage(_("Marked as unread."))
+            self:navRefresh()
+        end,
+    }})
     table.insert(rows, {{
         text = _("Delete"),
         callback = function()
@@ -3164,6 +3317,13 @@ function ApiKomic:showSettings(entry)
             end,
         },
         {
+            text = _("Space on the device"),
+            callback = function()
+                if not source then return showMessage(_("No sources available")) end
+                self:navPush{ screen = "storage", source = source }
+            end,
+        },
+        {
             text = _("Delete read chapters"),
             callback = function()
                 if not source then return showMessage(_("No sources available")) end
@@ -3237,6 +3397,7 @@ ApiKomic.screens = {
     settings = ApiKomic.showSettings,
     mysites = ApiKomic.showMySites,
     newchapters = ApiKomic.showNewChapters,
+    storage = ApiKomic.showStorage,
 }
 
 return ApiKomic

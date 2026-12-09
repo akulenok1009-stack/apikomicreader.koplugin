@@ -140,14 +140,42 @@ function Comics.progress(path)
     return result
 end
 
--- How much space these comics take, as "380.4 MB". KOReader's own formatter,
--- so the units are translated like the rest of the interface.
-function Comics.sizeText(comics)
+-- How much space these comics take, in bytes.
+function Comics.sizeBytes(comics)
     local bytes = 0
     for __, c in ipairs(comics) do
         bytes = bytes + (lfs.attributes(c.path, "size") or 0)
     end
-    return util.getFriendlySize(bytes) or "0 B"
+    return bytes
+end
+
+-- The same, as "380.4 MB". KOReader's own formatter, so the units are
+-- translated like the rest of the interface.
+function Comics.sizeText(comics)
+    return util.getFriendlySize(Comics.sizeBytes(comics)) or "0 B"
+end
+
+-- Marks a comic finished, or back to unread, through KOReader's own sidecar.
+-- Everything else here (progress, "Continue reading", "Delete read chapters")
+-- reads that file, so one write keeps them all in agreement. A chapter that was
+-- never opened has no sidecar yet; flush() creates one.
+function Comics.markRead(path, read)
+    local ok, err = pcall(function()
+        local DocSettings = require("docsettings")
+        local ds = DocSettings:open(path)
+        if read then
+            ds:saveSetting("percent_finished", 1)
+            ds:saveSetting("summary", { status = "complete" })
+        else
+            ds:saveSetting("percent_finished", 0)
+            ds:saveSetting("summary", { status = "abandoned" })
+        end
+        ds:flush()
+        if ds.close then ds:close() end
+    end)
+    progress_cache[path] = nil
+    if not ok then return nil, tostring(err) end
+    return true
 end
 
 -- Removes our comics from KOReader's own reading history and "last file", so

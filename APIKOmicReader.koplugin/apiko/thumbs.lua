@@ -6,6 +6,7 @@
 -- going back to a page instant, and it costs a few megabytes.
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local util = require("util")
 
 local Paths = require("apiko.paths")
 
@@ -80,6 +81,27 @@ function Thumbs.prune(max)
     table.sort(files, function(a, b) return a.mtime < b.mtime end)
     for i = 1, #files - max do os.remove(files[i].path) end
     logger.info("APIKOmic: cover cache trimmed to", max)
+end
+
+-- How many covers are cached, and how much space they take.
+function Thumbs.stats()
+    local path = dir()
+    local ok, iter, state = pcall(lfs.dir, path)
+    if not ok then return 0, 0 end
+    local count, bytes = 0, 0
+    for name in iter, state do
+        if name:match("%.img$") then
+            count = count + 1
+            bytes = bytes + (lfs.attributes(path .. "/" .. name, "size") or 0)
+        end
+    end
+    return count, bytes
+end
+
+-- The cache folder as "1.2 MB".
+function Thumbs.sizeText()
+    local __, bytes = Thumbs.stats()
+    return util.getFriendlySize(bytes) or "0 B"
 end
 
 -- Removes every cached cover (used when the user clears the plugin's data).
