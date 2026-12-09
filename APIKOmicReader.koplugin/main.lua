@@ -1897,7 +1897,7 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
         return nil, T(_("Cannot write file: %1"), tostring(rerr))
     end
     -- Remember which title this chapter belongs to (the library groups by it).
-    pcall(Store.setChapterMeta, Comics.key(source.id, chapter.id), item.title, chapter.number)
+    pcall(Store.setChapterMeta, Comics.key(source.id, chapter.id), item.title, chapter.number, item)
     -- Only now, when the chapter really is on disk, is the format worth
     -- reporting in the summary.
     if formats then run.saved_unsupported = formats end
@@ -2306,6 +2306,8 @@ function ApiKomic:onReaderReady()
     if self:guardDocument(file) then return end
     UIManager:nextTick(function() Comics.forget(file) end)
     self:setupPanelsPlus()
+    self:hookEndOfChapter()
+    opening_next = false
 end
 
 function ApiKomic:onCloseDocument()
@@ -2316,8 +2318,8 @@ function ApiKomic:onCloseDocument()
     end
 end
 
--- The next chapter of the same title, as a path, or nil when this is the last
--- one. Only the folder the file is in is searched: History and the Library
+-- The next chapter of the same title, as a path, or nil when it isn't on the
+-- device. Only the folder the file is in is searched: History and the Library
 -- each keep their own chapters, and that is where the next one lives.
 function ApiKomic:nextChapter(file)
     local dir = file:match("^(.*)/[^/]+$")
@@ -2333,24 +2335,15 @@ function ApiKomic:nextChapter(file)
     end
 end
 
--- End of a chapter: go on to the next one instead of showing KOReader's own
--- "open next file" dialog, which picks files by name and would land on a
--- random chapter of the folder.
-function ApiKomic:onEndOfBook()
-    local file = self.ui.document and self.ui.document.file
-    if not file or not Paths.isOurs(file) then return false end
-    local mode = Settings.get().next_chapter or "auto"
-    if mode == "off" then return false end
-    local path = self:nextChapter(file)
-    if not path then return false end  -- last chapter: leave it to KOReader
-
+-- Opens the next chapter, or offers it, depending on the setting.
+function ApiKomic:openNextChapter(path, mode)
     local function open()
         opening_next = false
         require("apps/reader/readerui"):showReader(path)
     end
     if mode == "auto" then
         -- A second "next page" while the switch is happening would open it twice.
-        if opening_next then return true end
+        if opening_next then return end
         opening_next = true
         UIManager:nextTick(open)
     else
@@ -2361,7 +2354,96 @@ function ApiKomic:onEndOfBook()
             ok_callback = open,
         })
     end
+end
+
+-- The next chapter is usually not on the device yet: reading a title means
+-- downloading its chapters one by one. Asks the source for the chapter after
+-- this one and downloads it into History, then opens it.
+-- Returns true when it took over (the answer arrives later), false to let
+-- KOReader show its own end-of-document dialog.
+function ApiKomic:fetchNextChapter(file, mode)
+    if not NetworkMgr:isOnline() then return false end
+    local source_id, id = Comics.parseName(file:match("([^/]+)$") or "")
+    if not source_id then return false end
+    local source = Sources.get(source_id)
+    local meta = Store.chapterMeta(Comics.key(source_id, id))
+    if not source or not meta or not meta.item_id or not meta.number then return false end
+
+    local item = { id = meta.item_id, title = meta.series or "",
+        adult = meta.adult or source.adult or false }
+    -- The next chapter belongs where the current one is: History stays a cache
+    -- that is trimmed automatically, the Library is never cleaned up.
+    local dir = file:match("^(.*)/[^/]+$") or Paths.history(source.id)
+    local plugin = self
+    NetworkMgr:runWhenOnline(function()
+        Trapper:wrap(function()
+            local ok, path, err = pcall(whileAwake, function()
+                if not Trapper:info(_("Looking for the next chapter…")) then return nil end
+                local chapters, cerr = source:getChapters(item, sourceOpts())
+                if not chapters then return nil, cerr or _("No chapters found.") end
+                local following
+                for __, c in ipairs(chapters) do
+                    if c.number and c.number > meta.number then
+                        if not following or c.number < following.number then following = c end
+                    end
+                end
+                if not following then return nil end  -- this was the last chapter
+                if mode == "ask" then
+                    local answer = Trapper:confirm(
+                        T(_("Next chapter: %1"), following.title), _("Cancel"), _("Download"))
+                    if not answer then return nil end
+                end
+                if dir == Paths.history(source.id) then
+                    Comics.prune(source.id, math.max(1, tonumber(Settings.get().cache_keep) or 10))
+                end
+                local status = T(_("Downloading %1…\n"), following.title)
+                return plugin:fetchChapter(source, item, following, dir, status, {})
+            end)
+            Trapper:clear()
+            if not ok then
+                logger.err("APIKOmic: next chapter failed:", path)
+                showMessage(tostring(path))
+            elseif path then
+                plugin:openNextChapter(path, "auto")
+            elseif err then
+                showMessage(err)
+            end
+        end)
+    end)
     return true
+end
+
+-- End of a chapter: go on to the next one instead of showing KOReader's own
+-- end-of-document dialog, which picks files by name and would land on a
+-- random chapter of the folder. Returns false to let KOReader do its thing.
+function ApiKomic:atEndOfChapter()
+    local file = self.ui.document and self.ui.document.file
+    if not file or not Paths.isOurs(file) then return false end
+    local mode = Settings.get().next_chapter or "auto"
+    if mode == "off" then return false end
+    local path = self:nextChapter(file)
+    if path then
+        self:openNextChapter(path, mode)
+        return true
+    end
+    return self:fetchNextChapter(file, mode)
+end
+
+-- KOReader's ReaderStatus:onEndOfBook() shows "You've reached the end of the
+-- document" and is registered before plugins, so it runs first and would put
+-- its dialog on top of the next chapter. Replacing that one method for this
+-- reader instance is the only place to step in before it.
+function ApiKomic:hookEndOfChapter()
+    local status = self.ui.status
+    if not status or status.apikomic_hooked then return end
+    if type(status.onEndOfBook) ~= "function" then return end
+    status.apikomic_hooked = true
+    local original = status.onEndOfBook
+    local plugin = self
+    status.onEndOfBook = function(status_self, ...)
+        if plugin:atEndOfChapter() then return true end
+        return original(status_self, ...)
+    end
 end
 
 function ApiKomic:onSuspend()

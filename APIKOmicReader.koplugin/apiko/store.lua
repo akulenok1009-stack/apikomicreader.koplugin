@@ -151,12 +151,20 @@ function Store.removeBookmark(source_id, id)
 end
 
 -- Chapter metadata --------------------------------------------------------------
--- Which title a downloaded chapter belongs to, so the library can group them.
--- Key: "<source>_<chapter id>". Value: { series = "title", number = 12 }.
+-- Which title a downloaded chapter belongs to, so the library can group them,
+-- and which title on the site it came from, so the chapter after it can be
+-- found later without going back to the plugin's screens.
+-- Key: "<source>_<chapter id>". Value:
+-- { series = "title", number = 12, item_id = "...", adult = false }.
 
-function Store.setChapterMeta(key, series, number)
+function Store.setChapterMeta(key, series, number, item)
     local map = get("chapter_meta")
-    map[key] = { series = series, number = number }
+    map[key] = {
+        series = series,
+        number = number,
+        item_id = item and item.id or nil,
+        adult = item and item.adult or nil,
+    }
     put("chapter_meta", map)
 end
 

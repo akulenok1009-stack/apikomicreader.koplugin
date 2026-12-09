@@ -283,4 +283,6 @@ return {
     ["Ask first"] = "Спрашивать",
     ["Never"] = "Никогда",
     ["Open"] = "Открыть",
+    ["Looking for the next chapter…"] = "Ищу следующую главу…",
+    ["Downloading %1…\n"] = "Скачиваю %1…\n",
 }
