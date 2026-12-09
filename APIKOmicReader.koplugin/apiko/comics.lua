@@ -15,8 +15,25 @@ local function sidecar(path)
     return (path:gsub("%.cbz$", ".sdr"))
 end
 
+-- Ids become part of a file name, so anything that isn't safe there (a "/" in
+-- a chapter address, for example) is replaced by a short, stable hash.
+local function shortId(id)
+    id = tostring(id)
+    if #id <= 40 and id:match("^[%w%-_%.]+$") then return id end
+    local hash = 5381
+    for i = 1, #id do
+        hash = (hash * 33 + id:byte(i)) % 4294967296
+    end
+    return string.format("h%08x", hash)
+end
+
+-- "<source>_<id>": the key used for file names and chapter metadata.
+function Comics.key(source_id, id)
+    return source_id .. "_" .. shortId(id)
+end
+
 function Comics.fileName(source_id, id, adult, title)
-    return string.format("%s_%s%s - %s.cbz", source_id, id, adult and "+" or "", title)
+    return string.format("%s%s - %s.cbz", Comics.key(source_id, id), adult and "+" or "", title)
 end
 
 -- source_id, id, adult, title; or nil if the name isn't one of ours.

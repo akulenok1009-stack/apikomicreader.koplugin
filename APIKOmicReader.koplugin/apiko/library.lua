@@ -59,7 +59,7 @@ end
 
 -- series name, chapter number (or nil), true if the name was recorded.
 local function seriesOf(source_id, comic)
-    local meta = Store.chapterMeta(source_id .. "_" .. comic.id)
+    local meta = Store.chapterMeta(Comics.key(source_id, comic.id))
     if meta and type(meta.series) == "string" and meta.series ~= "" then
         return meta.series, tonumber(meta.number), true
     end

@@ -3,9 +3,9 @@
 -- The site is behind a JavaScript anti-bot check that only lets through
 -- requests that look like its own Android app: a plain browser request gets a
 -- challenge page instead of content. So this source identifies itself the way
--- the site's app does. Everything it needs is public data: search results are
--- the page's schema.org ItemList, and the chapter list and page images are the
--- window.__DATA__ object of the comic and reader pages.
+-- the site's app does. Everything it needs is public data: search results and
+-- the catalog are "readed" cards in the page, and the chapter list and page
+-- images are the window.__DATA__ object of the comic and reader pages.
 local Http = require("apiko.http")
 local Html = require("apiko.html")
 local json = require("json")
@@ -64,11 +64,6 @@ local function pageData(body)
     if ok and type(data) == "table" then return data end
 end
 
-local function absolute(url)
-    if url:sub(1, 1) == "/" then return Source.base .. url end
-    return url
-end
-
 -- Ids arrive as JSON numbers ("130.0" when printed on some Lua versions).
 local function intText(value)
     local number = tonumber(value)
@@ -77,52 +72,57 @@ local function intText(value)
     return tostring(number)
 end
 
--- Comics listed in the page's schema.org ItemList (search results, catalog).
-local function listedComics(body)
+-- One card of a result list: <a class="readed__img">, <h3 class="readed__title">.
+local RESULT_BLOCK = 'class="readed d-flex short"'
+
+local function comicUrl(href)
+    if type(href) ~= "string" then return nil end
+    if href:match("^https?://[^/]+/%d+%-[^/]+%.html$") then return href end
+    if href:match("^/%d+%-[^/]+%.html$") then return Source.base .. href end
+end
+
+local function parseResults(body)
     local items, seen = {}, {}
-    for block in body:gmatch("<script[^>]*application/ld%+json[^>]*>(.-)</script>") do
-        local ok, data = pcall(json.decode, block)
-        if ok and type(data) == "table" then
-            local nodes = data["@graph"] or { data }
-            for __, node in ipairs(nodes) do
-                if node["@type"] == "ItemList" and type(node.itemListElement) == "table" then
-                    for __, entry in ipairs(node.itemListElement) do
-                        local url = entry.url
-                        if type(url) == "string" then
-                            url = absolute(url)
-                            if url:match("^https?://[^/]+/%d+%-[^/]+%.html$") and not seen[url] then
-                                seen[url] = true
-                                local title = entry.name and Html.decode(entry.name) or url
-                                table.insert(items, { id = url, title = title })
-                            end
-                        end
-                    end
-                end
+    local parts = Html.split(body, RESULT_BLOCK)
+    for i = 2, #parts do
+        local block = parts[i]
+        local url, title
+        for href, inner in Html.anchors(block) do
+            local link = comicUrl(href)
+            if link and not url then url = link end
+            local text = Html.text(inner)
+            if text ~= "" and not title then title = text end
+            if url and title then break end
+        end
+        if url and not seen[url] then
+            seen[url] = true
+            local thumb
+            for attrs in Html.images(block) do
+                thumb = Html.imageUrl(attrs)
+                if thumb then break end
             end
+            table.insert(items, { id = url, title = title or url, thumb = thumb })
         end
     end
     return items
 end
 
--- The site returns one page of results at a time and ignores paging
--- parameters, so "load more" is not offered.
 function Source:search(query, page, sort, opts)
-    if (page or 1) > 1 then return {}, false end
+    page = tonumber(page) or 1
     local url
     if query and query ~= "" then
         url = self.base .. "/search/" .. Http.urlEncode(query)
+        if page > 1 then url = url .. "/page/" .. page .. "/" end
     else
-        url = self.base .. "/ComicList/"
+        url = self.base .. "/comix-read/"
+        if page > 1 then url = url .. "page/" .. page .. "/" end
     end
     local body, err = get(self, url)
     if not body then return nil, err end
-    local items = listedComics(body)
-    if #items == 0 and query and query ~= "" then
-        -- Older address of the same search, in case the short one changes.
-        local fallback = get(self, self.base .. "/index.php?do=search&subaction=search&story=" .. Http.urlEncode(query))
-        if fallback then items = listedComics(fallback) end
-    end
-    return items, false
+    local items = parseResults(body)
+    -- The site links to the next page when there is one.
+    local has_more = body:find("/page/" .. (page + 1) .. "/", 1, true) ~= nil
+    return items, has_more
 end
 
 -- Chapters come newest first, with the site's own numbering.
@@ -139,7 +139,10 @@ function Source:getChapters(item, opts)
         local number = tonumber(chapter.number)
         local title = number and (_("Chapter") .. " " .. intText(number)) or chapter.title
         table.insert(chapters, {
-            id = news_id .. "/" .. intText(chapter.id),
+            -- Kept free of "/" so it can be part of a file name; the comic's
+            -- id is stored next to it for the reader address.
+            id = intText(chapter.id),
+            news_id = news_id,
             number = number,
             title = title,
             file_title = item.title .. " - " .. title,
@@ -151,7 +154,12 @@ end
 
 -- Page images are listed in the reader page's window.__DATA__.
 function Source:getPages(chapter, opts)
-    local body, err = get(self, self.base .. "/reader/" .. chapter.id)
+    local news_id = chapter.news_id
+    if not news_id and chapter.item and chapter.item.id then
+        news_id = chapter.item.id:match("/(%d+)%-")
+    end
+    if not news_id then return nil, _("This chapter has no pages.") end
+    local body, err = get(self, self.base .. "/reader/" .. news_id .. "/" .. chapter.id)
     if not body then return nil, err end
     local data = pageData(body)
     if not data or type(data.images) ~= "table" or #data.images == 0 then

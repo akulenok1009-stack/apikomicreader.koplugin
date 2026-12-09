@@ -1587,7 +1587,7 @@ function ApiKomic:fetchImage(source, page)
 end
 
 function ApiKomic:download(source, item, chapter, to_library)
-    local key = source.id .. "_" .. chapter.id
+    local key = Comics.key(source.id, chapter.id)
     local library_dir, history_dir = Paths.library(source.id), Paths.history(source.id)
     local in_library = Comics.find(library_dir, key)
     local in_history = Comics.find(history_dir, key)
@@ -1848,7 +1848,7 @@ function ApiKomic:fetchChapterNow(source, item, chapter, dir, status, run)
     zip:close()
     os.rename(part, final)
     -- Remember which title this chapter belongs to (the library groups by it).
-    pcall(Store.setChapterMeta, source.id .. "_" .. chapter.id, item.title, chapter.number)
+    pcall(Store.setChapterMeta, Comics.key(source.id, chapter.id), item.title, chapter.number)
     return final
 end
 
@@ -1856,7 +1856,7 @@ end
 -- nil and an error (no error when the user cancelled). Moves it out of
 -- History if it is there. Must run inside Trapper:wrap.
 function ApiKomic:saveChapter(source, item, chapter, status, run)
-    local key = source.id .. "_" .. chapter.id
+    local key = Comics.key(source.id, chapter.id)
     local library_dir, history_dir = Paths.library(source.id), Paths.history(source.id)
     if Comics.find(library_dir, key) then return "skipped" end
     local in_history = Comics.find(history_dir, key)
@@ -1913,7 +1913,7 @@ function ApiKomic:confirmBulk(source, item, chapters)
     local library_dir = Paths.library(source.id)
     local todo = 0
     for __, c in ipairs(chapters) do
-        if not Comics.find(library_dir, source.id .. "_" .. c.id) then todo = todo + 1 end
+        if not Comics.find(library_dir, Comics.key(source.id, c.id)) then todo = todo + 1 end
     end
     if todo == 0 then return showMessage(_("Those chapters are already in the library.")) end
     UIManager:show(ConfirmBox:new{
